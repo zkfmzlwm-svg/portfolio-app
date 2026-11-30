@@ -459,6 +459,25 @@ const US_STYLE={
   'SMH':['성장주','대형주'],'SOXX':['성장주','대형주'],'SOXL':['성장주','대형주'],'TQQQ':['성장주','대형주'],'ARKK':['성장주','대형주'],'JEPQ':['성장주','대형주'],'IGV':['성장주','대형주'],
   'IONS':['성장주','대형주'],'QDTE':['성장주','대형주'],'ANT':['성장주','대형주'],   // IONS 적자 바이오(러셀 성장) · QDTE 나스닥100 커버드콜(JEPQ와 같음) · ANT 앤트로픽
 };
+// 워치리스트 업종 대장주 규칙 (2026-11-30 사용자 결정): 워치리스트 업데이트 때마다 금융·헬스케어·필수소비재
+// 내수 대장주(업종 내 내수 분류 종목 중 시가총액 1위)가 하나씩 들어 있게 한다. 고정(📌)은 하지 않는다. 대장주가 바뀌면 이 표만 고치면 됨.
+// cur·targetPrice는 임시값(업데이트 시 네이버로 덮어씀), eps·indPer는 추정 고정값.
+const SECTOR_LEADERS=[
+  {sector:'금융',item:{name:'KB금융',code:'105560',cur:95000,tags:['내수주','가치주','대형주'],eps:16500,indPer:7,targetPrice:120000}},
+  {sector:'헬스케어',item:{name:'유한양행',code:'000100',cur:110000,tags:['내수주','성장주','대형주'],eps:1600,indPer:50,targetPrice:150000}},
+  {sector:'필수소비재',item:{name:'KT&G',code:'033780',cur:128000,tags:['내수주','가치주','대형주'],eps:9500,indPer:13,targetPrice:160000}},
+];
+// 빠진 대장주만 추가. 반환: 추가한 종목명
+function ensureSectorLeaders(){
+  const wl=portfolio.holdings.watchlist,added=[];
+  SECTOR_LEADERS.forEach(({sector,item})=>{
+    if(wl.some(h=>h.code===item.code))return;
+    wl.push(Object.assign(JSON.parse(JSON.stringify(item)),{id:'wl'+item.code,sector}));
+    added.push(item.name);
+  });
+  return added;
+}
+const isSectorLeader=h=>SECTOR_LEADERS.some(x=>x.item.code===h.code);
 // 코드·티커 기준 4칸 분류 — 직접 추가한 종목(ID가 달라도)에도 v7.5 1회 마이그레이션에서 적용
 const CLASS4={
   // 국내 개별주
@@ -471,7 +490,7 @@ const CLASS4={
   '010140':['수출주','성장주','대형주'],'012450':['수출주','성장주','대형주'],'267260':['수출주','성장주','대형주'],
   '298040':['수출주','성장주','대형주'],'105560':['내수주','가치주','대형주'],'033780':['내수주','가치주','대형주'],
   '097950':['내수주','가치주','대형주'],'000080':['내수주','가치주','소형주'],'196170':['수출주','성장주','대형주'],
-  '263750':['내수주','성장주','소형주'],
+  '263750':['내수주','성장주','소형주'],'000100':['내수주','성장주','대형주'],
   // 국내 ETF
   '0101N0':['수출주','성장주'],'494670':['수출주','성장주','대형주'],'471990':['수출주','성장주','소형주'],
   '461950':['수출주','성장주'],'091160':['수출주','성장주','대형주'],'396500':['수출주','성장주','대형주'],
@@ -1692,6 +1711,8 @@ async function updateAllPricesInner(){
   }
   for(const h of portfolio.holdings.bonds){const p=await fetchUsPrice(h.ticker);if(p){h.cur=p;n++;}}
   n+=await updateCryptoPrices();
+  // 업종 대장주 규칙: 금융·헬스케어·필수소비재 대장주 중 빠진 종목을 먼저 넣고 같이 시세 조회
+  const leadersAdded=ensureSectorLeaders();
   // 워치리스트 가격·목표주가 컨센서스 갱신 (PER·진입가는 렌더 시 현재가 기준 자동 재계산)
   logs=[...logs,'워치리스트 가격·목표주가 재계산...'];render();
   for(const h of portfolio.holdings.watchlist){
@@ -1706,7 +1727,7 @@ async function updateAllPricesInner(){
   const removed=runWatchlistAlgorithm();
   portfolio.lastUpdated=today();
   Store.set('porto',JSON.stringify(portfolio));
-  logs=['✅ '+n+'개 종목 업데이트 완료'+(removed.length?' · 워치리스트 자동 제외: '+removed.join(', '):'')];
+  logs=['✅ '+n+'개 종목 업데이트 완료'+(leadersAdded.length?' · 업종 대장주 추가: '+leadersAdded.join(', '):'')+(removed.length?' · 워치리스트 자동 제외: '+removed.join(', '):'')];
   setTimeout(()=>{logs=[];render();},3000);
 }
 
@@ -1733,7 +1754,7 @@ function runWatchlistAlgorithm(){
   list.forEach(h=>{h.score=watchlistScore(h);});
   const removed=[];
   portfolio.holdings.watchlist=list.filter(h=>{
-    if(h.pinned)return true;
+    if(h.pinned||isSectorLeader(h))return true;   // 업종 대장주는 규칙상 항상 포함(고정 표시는 안 함)
     if(h.score!=null&&h.score<=-30){removed.push(h.name);return false;}
     return true;
   });
