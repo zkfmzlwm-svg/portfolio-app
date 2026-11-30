@@ -349,6 +349,7 @@ const INIT={
       // 내수주
       {id:'w13',name:'KT&G',code:'033780',cur:128000,tags:['내수주','가치주','대형주'],eps:9500,indPer:13,targetPrice:160000},
       {id:'w14',name:'CJ제일제당',code:'097950',cur:280000,tags:['내수주','가치주','대형주'],eps:24000,indPer:11,targetPrice:380000},
+      {id:'w25',name:'유한양행',code:'000100',cur:110000,tags:['내수주','성장주','대형주'],eps:1600,indPer:50,targetPrice:150000},
       {id:'w15',name:'하이트진로',code:'000080',cur:22000,tags:['내수주','가치주','소형주'],eps:1300,indPer:16,targetPrice:30000},
       // 수출주
       {id:'w16',name:'현대차',code:'005380',cur:490000,tags:['수출주','가치주','대형주'],eps:42000,indPer:6,targetPrice:750000},
@@ -459,6 +460,8 @@ const US_STYLE={
   'SMH':['성장주','대형주'],'SOXX':['성장주','대형주'],'SOXL':['성장주','대형주'],'TQQQ':['성장주','대형주'],'ARKK':['성장주','대형주'],'JEPQ':['성장주','대형주'],'IGV':['성장주','대형주'],
   'IONS':['성장주','대형주'],'QDTE':['성장주','대형주'],'ANT':['성장주','대형주'],   // IONS 적자 바이오(러셀 성장) · QDTE 나스닥100 커버드콜(JEPQ와 같음) · ANT 앤트로픽
 };
+// 내수 방어 조합 (2026-11-30): KB금융·유한양행·KT&G — 워치리스트 고정 추적
+const DEFENSE_WATCH_CODES=['105560','000100','033780'];
 // 코드·티커 기준 4칸 분류 — 직접 추가한 종목(ID가 달라도)에도 v7.5 1회 마이그레이션에서 적용
 const CLASS4={
   // 국내 개별주
@@ -471,7 +474,7 @@ const CLASS4={
   '010140':['수출주','성장주','대형주'],'012450':['수출주','성장주','대형주'],'267260':['수출주','성장주','대형주'],
   '298040':['수출주','성장주','대형주'],'105560':['내수주','가치주','대형주'],'033780':['내수주','가치주','대형주'],
   '097950':['내수주','가치주','대형주'],'000080':['내수주','가치주','소형주'],'196170':['수출주','성장주','대형주'],
-  '263750':['내수주','성장주','소형주'],
+  '263750':['내수주','성장주','소형주'],'000100':['내수주','성장주','대형주'],
   // 국내 ETF
   '0101N0':['수출주','성장주'],'494670':['수출주','성장주','대형주'],'471990':['수출주','성장주','소형주'],
   '461950':['수출주','성장주'],'091160':['수출주','성장주','대형주'],'396500':['수출주','성장주','대형주'],
@@ -846,6 +849,17 @@ function migratePortfolio(p){
     p.goalTargetsV2=true;
   }
   if(!p.goal||typeof p.goal!=='object')p.goal=goalDefault();
+  // v7.11: 내수 방어 조합(KB금융·유한양행·KT&G) 워치리스트 1회 추가 + 📌고정(자동 제외 방지).
+  //        이미 있으면 고정·내수 분류만 맞추고, 없으면 시드에서 추가. 이후 사용자가 지우면 다시 넣지 않음
+  if(!p.defenseWatchV1){
+    const wl=p.holdings.watchlist=p.holdings.watchlist||[];
+    DEFENSE_WATCH_CODES.forEach(code=>{
+      const ex=wl.find(h=>h.code===code);
+      if(ex){ex.pinned=true;ex.tags=CLASS4[code].slice();}
+      else{const s=INIT.holdings.watchlist.find(h=>h.code===code);if(s){const c=JSON.parse(JSON.stringify(s));if(wl.some(h=>h.id===c.id))c.id='w'+Date.now()+code;c.pinned=true;wl.push(c);}}
+    });
+    p.defenseWatchV1=true;
+  }
   p.ver='6.1';
   return p;
 }
