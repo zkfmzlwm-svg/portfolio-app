@@ -389,6 +389,7 @@ const INIT={
 //  수출/내수 = 업종: 수출 = 반도체·IT·전자·자동차·조선·철강·화학·2차전지·전력기기·방산 / 내수 = 금융·통신·유틸·필수소비·헬스케어·바이오·엔터·게임·플랫폼
 //  가치/성장 = 재무 특성(2026-11 네이버 지표): 가치 = 배당수익률 3% 이상 또는 (흑자이면서 PBR 1.2배 이하), 그 외 성장
 //  해외 종목은 수출/내수 없이 가치/성장·대형/소형만. 지수 ETF는 '지수'(가치/성장 50:50).
+//  v7.12: 국내 종목은 가치/성장 없이 수출/내수·대형/소형만 (아래 표의 국내 가치/성장 값은 scopeTags로 걸러짐).
 const TAG_MAP={
   // 국내 개별주
   's1':['수출주','성장주','소형주'],          // 에스티팜 (올리고 CDMO, 해외 매출 90%↑ → v7.9 수출, PBR 2.3)
@@ -515,18 +516,17 @@ function autoTagByName(name,isUs,ticker){
   if(!isUs){if(has(EXP))tags.push('수출주');else if(has(DOM))tags.push('내수주');}
   if(['삼성','현대','포스코','s&p','sp500','kospi','top10','대형','voo','spy'].some(k=>n.includes(k)))tags.push('대형주');
   if(['소형','중소','스몰','small','코스닥'].some(k=>n.includes(k)))tags.push('소형주');
-  // 가치/성장: 업종 키워드로 추정 (정확한 기준은 배당 3%↑ 또는 흑자·PBR 1.2배↓ — 종목 수정에서 바꿀 수 있음)
-  const VAL=['배당','dividend','income','value','가치','채권','bond','treasury','bnd','shy','tlt','국고채','우량회사채','은행','금융','보험','통신','유틸','가스','식품','자동차','철강','화학','지주','리츠'];
+  // 가치/성장: 해외만 (v7.12 — 국내는 수출/내수만 사용)
   if(isUs){   // 해외: 키워드가 확실할 때만, 아니면 미지정(분류 필요)
     if(has(['dividend','value','income','bank','pharma','energy','utilit','insurance','reit']))tags.push('가치주');
     else if(has(['growth','tech','nasdaq','semiconductor','innovation','software','internet']))tags.push('성장주');
-    return tags;
   }
-  tags.push(has(VAL)?'가치주':'성장주');
   return tags;
 }
 
 const VALID6=new Set(['수출주','내수주','성장주','가치주','대형주','소형주','헤지','지수']);
+// v7.12 (2026-11-30 사용자 결정): 가치/성장은 해외주식에만, 수출/내수는 국내주식에만 적용 — 다른 쪽 축 태그는 제거
+function scopeTags(tags,isUs){const off=isUs?['수출주','내수주']:['가치주','성장주'];return (tags||[]).filter(t=>!off.includes(t));}
 
 function updateToV32(p){
   // 2026-06-12 사진 기준 (구버전 호환용, v3.7+에서는 updateToV37이 덮어씀)
@@ -791,6 +791,8 @@ function migratePortfolio(p){
       if(!h.code&&US_STYLE[tk]){const size=t.find(x=>x==='대형주'||x==='소형주');h.tags=US_STYLE[tk].slice();if(size&&!h.tags.includes(size))h.tags=h.tags.filter(x=>x!=='대형주'&&x!=='소형주').concat(size);}
       else if(h.code&&KR5.has(h.code))h.tags=CLASS4[h.code].slice();}));
     p.tag5=1;}
+  // v7.12 매 로드: 국내=수출/내수만, 해외=가치/성장만 (분류표가 다시 넣어도 걸러냄)
+  lists.forEach(list=>list.forEach(h=>{if(h.tags)h.tags=scopeTags(h.tags,!!(h.ticker&&!h.code));}));
   // 버전 숫자 비교 (문자열 '4.10'<'4.9' 버그 방지)
   const vn=parseFloat(p.ver||'0');
   if(vn<3.2)updateToV32(p);
@@ -1316,15 +1318,17 @@ function classifyTags(name,sector,per,marketCap,type,ticker){
   const exportHit=exportKW.filter(k=>txt.includes(k)).length;
   const domHit=domKW.filter(k=>txt.includes(k)).length;
   // 수출/내수는 더 많이 매칭된 쪽만 (동점이면 수출주 우선)
-  if(exportHit>0&&exportHit>=domHit)tags.push('수출주');
-  else if(domHit>0)tags.push('내수주');
+  if(type!=='us'){   // 수출/내수는 국내만 (v7.12)
+    if(exportHit>0&&exportHit>=domHit)tags.push('수출주');
+    else if(domHit>0)tags.push('내수주');
+  }
   // 시총 기반 대형/소형
   if(type==='kr'&&marketCap){const cap=typeof marketCap==='string'?parseInt(marketCap.replace(/[^0-9]/g,'')):marketCap;if(cap>=1e12)tags.push('대형주');else if(cap<5e11)tags.push('소형주');}
   else if(type==='us'&&marketCap){if(marketCap>=10e9)tags.push('대형주');else if(marketCap<2e9)tags.push('소형주');}
-  // PER 기반 성장/가치
-  const perNum=parseFloat(per);
-  if(perNum>0&&perNum<15)tags.push('가치주');else if(!perNum||perNum>30)tags.push('성장주');
-  return tags.length?tags:['성장주'];
+  // PER 기반 성장/가치 — 해외만 (v7.12)
+  if(type==='us'){const perNum=parseFloat(per);
+    if(perNum>0&&perNum<15)tags.push('가치주');else if(!perNum||perNum>30)tags.push('성장주');}
+  return tags;
 }
 
 // 네이버 금액 문자열 → 원 ('1,615조 345억' → 1615034500000000)
@@ -2196,7 +2200,7 @@ function styleTiltCard(){
       <div style="font-size:13px;font-weight:700;color:${T.text}">🧭 주식 내부 스타일 목표</div>
       <span style="font-size:11px;color:${T.text2}">${SIGNAL_TILT?'현재 국면 '+kLabel:'📌 고정 비율'}</span>
     </div>
-    <div style="font-size:11px;color:${T.text3};margin-top:6px;line-height:1.5">국내·해외 주식 버킷 안의 비중입니다. 차이 5%p 이상이면 <b>① 이번 달 적립 배정·배당 현금으로 ▲ 쪽을 먼저 사고</b>, ② 그래도 남는 차이만 매도로 맞춥니다. ${SIGNAL_TILT?'경기·금리 신호는 <b>2개월 연속 유지돼야 확정</b>되고, 그 전엔 직전 목표를 유지합니다.':'목표는 <b>국내 수출 3 : 내수 1 · 해외 성장 2 : 가치 1 고정</b>이며, 지수 신호로 바꾸지 않습니다.'}</div>
+    <div style="font-size:11px;color:${T.text3};margin-top:6px;line-height:1.5">국내·해외 주식 버킷 안의 비중입니다. 차이 5%p 이상이면 <b>① 이번 달 적립 배정·배당 현금으로 ▲ 쪽을 먼저 사고</b>, ② 그래도 남는 차이만 매도로 맞춥니다. ${SIGNAL_TILT?'경기·금리 신호는 <b>2개월 연속 유지돼야 확정</b>되고, 그 전엔 직전 목표를 유지합니다.':'목표는 <b>국내 수출 3 : 내수 1 · 해외 성장 2 : 가치 1 고정</b>이며, 지수 신호로 바꾸지 않습니다. 수출/내수는 국내주식만, 가치/성장은 해외주식만 따집니다.'}</div>
     ${bucket('kr','🇰🇷 국내주식')}
     ${bucket('us','🌏 해외주식')}
     ${keptSummary().n?`<button onclick="showKeepModal()" class="tap" style="width:100%;margin-top:6px;padding:9px;background:${T.bg2};color:${T.amber};border-radius:10px;font-size:12px">🔒 장기보유(제외) 종목 관리</button>`:''}
@@ -4078,11 +4082,11 @@ function doTransfer(watchId){
   let entry=null,cat=isUs?'us':'kr';
   if(isUs){
     let ex=portfolio.holdings.us.find(h=>h.ticker===w.ticker);
-    if(!ex){ex={id:'t'+Date.now(),name:w.name,ticker:w.ticker,qty:0,avg:0,cur:w.cur,tags:w.tags||['성장주'],eps:w.eps||null,usd:true};portfolio.holdings.us.push(ex);}
+    if(!ex){ex={id:'t'+Date.now(),name:w.name,ticker:w.ticker,qty:0,avg:0,cur:w.cur,tags:scopeTags(w.tags||['성장주'],true),eps:w.eps||null,usd:true};portfolio.holdings.us.push(ex);}
     entry={h:ex,cat:'us'};
   }else{
     let ex=[...portfolio.holdings.kr_stocks,...portfolio.holdings.kr_etfs].find(h=>h.code===w.code);
-    if(!ex){ex={id:'t'+Date.now(),name:w.name,code:w.code,qty:0,avg:0,cur:w.cur,tags:w.tags||['성장주'],eps:w.eps||null,indPer:w.indPer||null};portfolio.holdings.kr_stocks.push(ex);}
+    if(!ex){ex={id:'t'+Date.now(),name:w.name,code:w.code,qty:0,avg:0,cur:w.cur,tags:scopeTags(w.tags,false),eps:w.eps||null,indPer:w.indPer||null};portfolio.holdings.kr_stocks.push(ex);}
     entry={h:ex,cat:'kr'};
   }
   applyTrade(entry.h,entry.cat,'buy',qty,avg,0,today());
@@ -4144,7 +4148,7 @@ function confirmAdd(cat){
   const currency=currencyEl?currencyEl.value:'KRW';
   const isUsd=(currency==='USD');
   const tagsStr=document.getElementById('addForm').getAttribute('data-tags');
-  const tags=tagsStr?JSON.parse(tagsStr):['성장주'];
+  const tags=scopeTags(tagsStr?JSON.parse(tagsStr):[],!(cat==='kr'||(cat==='watch'&&r.type!=='us')));
   const id='n'+Date.now(),info=selectedStockInfo;
   const cur=info.price||avg;
   if(cat==='kr'){
