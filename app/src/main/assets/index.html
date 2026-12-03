@@ -57,8 +57,8 @@ function applyTheme(name){
 const TAG_COLOR={'수출주':'#00BFA6','내수주':'#22D07A','성장주':'#4E8EFF',
   '가치주':'#FFB020','대형주':'#697FA0','소형주':'#A78BFA','헤지':'#FF4D67','지수':'#8A94A6','경기민감':'#00BFA6'};
 // 지수 추종 ETF — '지수' 분류. v7.13(2026-12-03 사용자 결정): 가치/성장 비율 계산에서 제외(50:50 집계 폐지)
-//  나스닥100 기반 QQQ·QQQM·커버드콜 JEPQ·QDTE, CRSP 대형가치 지수 VTV도 '지수'로 분류
-const INDEX_TICKERS=new Set(['SPY','VOO','IVV','SPLG','VTI','ITOT','SCHB','SCHX','RSP','UPRO','SSO','SPXL','QQQ','QQQM','VTV','JEPQ','QDTE']);
+//  나스닥100 기반 QQQ·QQQM·TQQQ(3배)·커버드콜 JEPQ·QDTE, CRSP 대형가치 지수 VTV도 '지수'로 분류
+const INDEX_TICKERS=new Set(['SPY','VOO','IVV','SPLG','VTI','ITOT','SCHB','SCHX','RSP','UPRO','SSO','SPXL','TQQQ','QQQ','QQQM','VTV','JEPQ','QDTE']);
 function isIndexFund(name,ticker){
   const t=String(ticker||'').toUpperCase(),n=String(name||'').toLowerCase();
   return INDEX_TICKERS.has(t)||/s&p\s?500|sp500|total (stock )?market|kospi\s?200|코스피\s?200|^kodex 200$|^tiger 200$/.test(n);
@@ -458,8 +458,8 @@ const US_STYLE={
   'SOFI':['성장주','소형주'],'HOOD':['성장주','대형주'],'RIVN':['성장주','대형주'],'LCID':['성장주','소형주'],'DDOG':['성장주','대형주'],'NET':['성장주','대형주'],'ZS':['성장주','대형주'],'MDB':['성장주','대형주'],
   'TTD':['성장주','대형주'],'APP':['성장주','대형주'],'DASH':['성장주','대형주'],'SPOT':['성장주','대형주'],'SE':['성장주','대형주'],'MELI':['성장주','대형주'],
   'VUG':['성장주','대형주'],'SCHG':['성장주','대형주'],'IWF':['성장주','대형주'],'SPYG':['성장주','대형주'],'VOOG':['성장주','대형주'],'IVW':['성장주','대형주'],'VGT':['성장주','대형주'],'XLK':['성장주','대형주'],
-  'SMH':['성장주','대형주'],'SOXX':['성장주','대형주'],'SOXL':['성장주','대형주'],'TQQQ':['성장주','대형주'],'ARKK':['성장주','대형주'],'IGV':['성장주','대형주'],
-  'IONS':['성장주','대형주'],'ANT':['성장주','대형주'],   // IONS 적자 바이오(러셀 성장) · ANT 앤트로픽 (QQQ·QQQM·VTV·JEPQ·QDTE는 v7.13부터 INDEX_TICKERS '지수')
+  'SMH':['성장주','대형주'],'SOXX':['성장주','대형주'],'SOXL':['성장주','대형주'],'ARKK':['성장주','대형주'],'IGV':['성장주','대형주'],
+  'IONS':['성장주','대형주'],'ANT':['성장주','대형주'],   // IONS 적자 바이오(러셀 성장) · ANT 앤트로픽 (QQQ·QQQM·TQQQ·VTV·JEPQ·QDTE는 v7.13부터 INDEX_TICKERS '지수')
 };
 // 워치리스트 업종 대장주 규칙 (2026-11-30 사용자 결정): 워치리스트 업데이트 때마다 금융·헬스케어·필수소비재
 // 내수 대장주(업종 내 내수 분류 종목 중 시가총액 1위)가 하나씩 들어 있게 한다. 고정(📌)은 하지 않는다. 대장주가 바뀌면 이 표만 고치면 됨.
@@ -2206,7 +2206,7 @@ function styleTiltCard(){
     ${bucket('us','🌏 해외주식')}
     ${keptSummary().n?`<button onclick="showKeepModal()" class="tap" style="width:100%;margin-top:6px;padding:9px;background:${T.bg2};color:${T.amber};border-radius:10px;font-size:12px">🔒 장기보유(제외) 종목 관리</button>`:''}
     ${Object.keys(portfolio.styleTargets||{}).length?`<button onclick="resetAllStyleTargets()" class="tap" style="width:100%;margin-top:6px;padding:9px;background:${T.bg2};color:${T.amber};border-radius:10px;font-size:12px">전체 ${SIGNAL_TILT?'권장':'기본'}값으로 복원</button>`:''}
-    <div style="font-size:10px;color:${T.text3};margin-top:6px;line-height:1.5">${SIGNAL_TILT?'':'⏸ 지수 기반 비율 조정은 보류 중입니다(지수는 참고용으로 계속 수집). 아래는 보류 전 규칙 설명. '}듀얼 스위칭: 국내 수출:내수는 경기(소매판매+ISM), 해외 가치:성장은 미 국채 10년물로 따로 판정하고, 신호가 없으면 직전 비중을 유지합니다(analysis/sector_switch). 각 줄을 눌러 국면별 목표를 직접 바꿀 수 있습니다. 국면 틸트 효과는 백테스트상 연 ±2%p 이내라 자산군 비중(고정 ${Object.values(FIXED_TARGETS).join('/')})이 우선입니다. '지수'(S&P500·QQQ·QQQM·VTV·JEPQ·QDTE 등)는 가치/성장 비율 계산에서 제외.</div>
+    <div style="font-size:10px;color:${T.text3};margin-top:6px;line-height:1.5">${SIGNAL_TILT?'':'⏸ 지수 기반 비율 조정은 보류 중입니다(지수는 참고용으로 계속 수집). 아래는 보류 전 규칙 설명. '}듀얼 스위칭: 국내 수출:내수는 경기(소매판매+ISM), 해외 가치:성장은 미 국채 10년물로 따로 판정하고, 신호가 없으면 직전 비중을 유지합니다(analysis/sector_switch). 각 줄을 눌러 국면별 목표를 직접 바꿀 수 있습니다. 국면 틸트 효과는 백테스트상 연 ±2%p 이내라 자산군 비중(고정 ${Object.values(FIXED_TARGETS).join('/')})이 우선입니다. '지수'(S&P500·QQQ·QQQM·TQQQ·VTV·JEPQ·QDTE 등)는 가치/성장 비율 계산에서 제외.</div>
   </div>`;
 }
 
