@@ -415,6 +415,24 @@ run('portfolio.switching=JSON.parse(JSON.stringify(INIT.switching))');
  run("portfolio.holdings.us.push({id:'zx',name:'Unknown',ticker:'ZZZZ',qty:10,avg:10,cur:10,tags:['대형주'],usd:true})");
  ok(run('styleTiltCard()').includes('분류 필요 1종목'),'v7.9 미분류 경고');
  run("portfolio.holdings.us=portfolio.holdings.us.filter(h=>h.id!=='zx')");}
+// v7.14: 🐋 고래 포지션 — 하이퍼리퀴드 clearinghouseState 파싱·카드
+{const j={marginSummary:{accountValue:'12500000.5'},time:1765150000000,assetPositions:[
+   {type:'oneWay',position:{coin:'ETH',szi:'1000.5',entryPx:'3000',positionValue:'3100000',unrealizedPnl:'99000',leverage:{type:'cross',value:10},liquidationPx:null}},
+   {type:'oneWay',position:{coin:'BTC',szi:'-1500',entryPx:'52937',positionValue:'72000000',unrealizedPnl:'7400000',leverage:{type:'cross',value:40},liquidationPx:'71148.2'}},
+   {type:'oneWay',position:{coin:'SOL',szi:'0',entryPx:'0',positionValue:'0',unrealizedPnl:'0',leverage:{value:5}}}]};
+ sandbox._wj=j;const d=run('whaleParse(_wj)');
+ ok(d.pos.length===2,'v7.14 szi 0 포지션 제외');
+ ok(d.pos[0].coin==='BTC'&&d.pos[0].side==='short'&&d.pos[0].sz===1500&&d.pos[0].lev===40,'v7.14 숏 판정·명목가 큰 순');
+ ok(Math.abs(d.pos[0].mark-48000)<1e-6&&d.pos[0].liq===71148.2,'v7.14 현재가=명목가/수량, 청산가');
+ ok(d.pos[1].side==='long'&&d.pos[1].liq===null,'v7.14 롱 판정, 청산가 없음');
+ ok(d.long===3100000&&d.short===72000000&&d.acct===12500000.5,'v7.14 롱·숏 합계, 계정가치');
+ ok(run('whaleParse(null)').pos.length===0&&run('whaleParse({})').acct===0,'v7.14 빈 응답 안전');
+ ok(run('usdM(72000000)')==='$72.0M'&&run('usdM(-1.25e9)')==='-$1.25B'&&run('hlPx(71148.2)')==='71,148'&&run('hlPx(null)')==='—','v7.14 금액·가격 표기');
+ run(`whaleCache.data[WHALES[0].addr]=whaleParse(_wj)`);
+ const h=run('whaleCard()');
+ ok(h.includes('순숏 $68.9M')&&h.includes('BTC')&&h.includes('숏 40x')&&h.includes('hypurrscan.io/address/0xb317'),'v7.14 고래 카드 렌더');
+ ok(run('dtScreen()').includes('🐋 고래 포지션'),'v7.14 단타 탭에 고래 카드');
+ run('whaleCache.data={}');ok(run('whaleCard()').includes('앱에서 열면 표시됩니다'),'v7.14 데이터 없을 때 안내');}
 // v7.7.1: 앱을 한동안 안 열어 ISM 달이 비면 빠진 달도 조회 (MA3 끊김 방지)
 (async()=>{
   run("portfolio.switching.ism=portfolio.switching.ism.filter(d=>d.ym<='2026-07')");

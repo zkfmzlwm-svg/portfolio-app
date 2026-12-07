@@ -124,6 +124,42 @@ public class MainActivity extends Activity {
                 });
             }
 
+            // JSON POST (하이퍼리퀴드 info API 등). 결과는 get과 같은 _deliver/_fail 프로토콜로 전달
+            @JavascriptInterface
+            public void post(String url, String body, String callbackId) {
+                executor.execute(() -> {
+                    HttpURLConnection conn = null;
+                    try {
+                        conn = (HttpURLConnection) new URL(url).openConnection();
+                        conn.setRequestMethod("POST");
+                        conn.setDoOutput(true);
+                        conn.setRequestProperty("Content-Type", "application/json");
+                        conn.setRequestProperty("Accept", "application/json");
+                        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 Chrome/108.0.0.0");
+                        conn.setConnectTimeout(8000);
+                        conn.setReadTimeout(8000);
+                        try (OutputStream os = conn.getOutputStream()) {
+                            os.write(body.getBytes("UTF-8"));
+                        }
+                        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line).append('\n');
+                        br.close();
+                        httpResults.put(callbackId, sb.toString());
+                        final String id = callbackId;
+                        webView.post(() -> webView.evaluateJavascript(
+                            "window.HttpBridge&&window.HttpBridge._deliver('" + id + "')", null));
+                    } catch (Exception e) {
+                        final String id = callbackId;
+                        webView.post(() -> webView.evaluateJavascript(
+                            "window.HttpBridge&&window.HttpBridge._fail('" + id + "')", null));
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                });
+            }
+
             @JavascriptInterface
             public String fetch(String callbackId) {
                 return httpResults.remove(callbackId);

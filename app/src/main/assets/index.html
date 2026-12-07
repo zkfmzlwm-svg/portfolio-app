@@ -2952,12 +2952,14 @@ function dtOnShow(){
   if(window.HttpBridge&&window.HttpBridge.get&&!dtCache.busy&&Date.now()-dtCache.rtAt>60000)dtRefresh(true);
   if(window.HttpBridge&&window.HttpBridge.get)ipoRefresh(false);   // 종목쌍이 없어도 신규상장 기록은 갱신
   if(window.HttpBridge&&window.HttpBridge.get)idxRefresh(false);   // 상단 지수 그래프
+  whaleRefresh(false);   // 🐋 고래 포지션 (1분 간격, 함수 안에서 판단)
 }
 function dtTick(){
   if(tab!=='daytrade'){clearInterval(dtTimer);dtTimer=null;return;}
   const n=kstNow(),wd=n.getUTCDay(),hm=kstHm(n);
   if((wd>0&&wd<6&&hm>=830&&hm<=1545)||Date.now()-dtCache.usAt>600000)dtRefresh(true);
   idxRefresh(false);   // 지수: 실시간 15초 · 장중 당일 차트 60초 · 그 밖 10분 (함수 안에서 판단)
+  whaleRefresh(false);   // 고래 포지션: 1분 간격
 }
 function dtMarketLabel(){
   const r=Object.values(dtCache.rt)[0],n=kstNow(),wd=n.getUTCDay(),hm=kstHm(n);
@@ -3156,6 +3158,74 @@ function idxCard(){
     <div style="font-size:10px;color:${T.text3};margin-top:6px">${ser?esc(ser.src)+' · ':''}그래프를 누르거나 끌면 시점별 값${isDay&&!ix.kr?' · 시각은 한국 시간':''}</div>`,'margin-top:10px');
 }
 
+// ── 🐋 고래 포지션 (v7.14) — 하이퍼리퀴드 공개 지갑의 롱/숏을 단타 탭에서 실시간 확인 ──
+// 하이퍼리퀴드는 모든 포지션이 온체인 공개 → 공식 info API(키 불필요, POST)로 1분마다 조회. 참고용, 자동 주문 없음.
+// 지갑을 바꾸거나 늘리려면 WHALES 표만 수정
+const WHALES=[{addr:'0xb317d2bc2d3d2df5fa441b5bae0ab9d8b07283ae',l:'트럼프 내부자 고래 (BitcoinOG)'}];
+const HL_INFO='https://api.hyperliquid.xyz/info';
+let whaleCache={at:0,busy:false,err:'',data:{}};
+const usdM=n=>{if(n==null||!isFinite(n))return'—';const a=Math.abs(n),sg=n<0?'-':'';
+  return sg+'$'+(a>=1e9?(a/1e9).toFixed(2)+'B':a>=1e6?(a/1e6).toFixed(1)+'M':a>=1e3?(a/1e3).toFixed(1)+'K':a.toFixed(0));};
+const hlPx=n=>n==null||!isFinite(n)||n<=0?'—':n>=1000?Math.round(n).toLocaleString('en-US'):n>=1?n.toFixed(2):String(+n.toPrecision(4));
+// clearinghouseState 응답 → 포지션 목록(명목가 큰 순). szi>0 롱, <0 숏. 숫자는 문자열로 옴
+function whaleParse(j){
+  const pos=(j&&Array.isArray(j.assetPositions)?j.assetPositions:[]).map(a=>a&&a.position).filter(p=>p&&+p.szi).map(p=>{
+    const szi=+p.szi,sz=Math.abs(szi),val=Math.abs(+p.positionValue||0);
+    return{coin:String(p.coin||''),side:szi>0?'long':'short',sz,val,entry:+p.entryPx||0,mark:sz?val/sz:0,
+      pnl:+p.unrealizedPnl||0,lev:p.leverage&&+p.leverage.value||0,liq:p.liquidationPx!=null&&+p.liquidationPx>0?+p.liquidationPx:null};
+  }).sort((a,b)=>b.val-a.val);
+  const ms=j&&(j.marginSummary||j.crossMarginSummary)||{};
+  const sum=s=>pos.filter(p=>p.side===s).reduce((t,p)=>t+p.val,0);
+  return{pos,acct:+ms.accountValue||0,long:sum('long'),short:sum('short'),t:j&&+j.time||Date.now()};
+}
+// 앱: 네이티브 HttpBridge.post(CORS 무관) · 브라우저(테스트): fetch
+function nativePost(url,body){
+  if(window.HttpBridge&&window.HttpBridge.post)return new Promise((resolve,reject)=>{
+    const id='p'+Date.now()+Math.random().toString(36).slice(2,6);
+    window._httpCallbacks[id]={resolve:d=>{if(!d){reject(new Error('empty'));return;}try{resolve(JSON.parse(d));}catch(e){reject(new Error('parse fail'));}},reject};
+    setTimeout(()=>{if(window._httpCallbacks[id]){delete window._httpCallbacks[id];reject(new Error('timeout'));}},10000);
+    try{window.HttpBridge.post(url,JSON.stringify(body),id);}catch(e){delete window._httpCallbacks[id];reject(e);}
+  });
+  return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json();});
+}
+async function whaleFetch(addr){return whaleParse(await nativePost(HL_INFO,{type:'clearinghouseState',user:addr}));}
+async function whaleRefresh(force){
+  if(!(window.HttpBridge&&window.HttpBridge.post)&&typeof fetch!=='function')return;
+  if(whaleCache.busy||(!force&&Date.now()-whaleCache.at<60000))return;
+  whaleCache.busy=true;if(force&&tab==='daytrade')render();
+  const errs=[];
+  await Promise.all(WHALES.map(w=>whaleFetch(w.addr).then(d=>{whaleCache.data[w.addr]=d;}).catch(e=>errs.push(e&&e.message||'오류'))));
+  whaleCache.busy=false;whaleCache.at=Date.now();whaleCache.err=errs.length?'조회 실패 ('+errs[0]+')':'';
+  if(tab==='daytrade')render();
+}
+function whaleCard(){
+  const hm=t=>new Date(t+9*3600e3).toISOString().slice(11,16);
+  const body=WHALES.map(w=>{
+    const d=whaleCache.data[w.addr],short=w.addr.slice(0,6)+'…'+w.addr.slice(-4);
+    let net='',rows='';
+    if(!d)rows=`<div style="font-size:12px;color:${whaleCache.err?T.amber:T.text3};padding:6px 0">${whaleCache.busy?'불러오는 중…':whaleCache.err?'⚠ '+esc(whaleCache.err):'앱에서 열면 표시됩니다'}</div>`;
+    else if(!d.pos.length){net=dtBadge('포지션 없음',T.text3);rows=`<div style="font-size:12px;color:${T.text3};padding:6px 0">열린 포지션 없음 · 계정 ${usdM(d.acct)}</div>`;}
+    else{
+      const n=d.long-d.short;net=dtBadge((n>=0?'순롱 ':'순숏 ')+usdM(Math.abs(n)),n>=0?T.green:T.red);
+      rows=`<div class="mono" style="font-size:11px;color:${T.text2};margin:4px 0 2px">계정 ${usdM(d.acct)} · 롱 <span style="color:${T.green}">${usdM(d.long)}</span> · 숏 <span style="color:${T.red}">${usdM(d.short)}</span> · ${hm(d.t)} 기준</div>`+
+        d.pos.slice(0,6).map(p=>{const L=p.side==='long',c=L?T.green:T.red;
+          return `<div style="padding:7px 0;border-top:1px solid ${T.border}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div style="font-size:13px;color:${T.text};font-weight:700">${esc(p.coin)} <span style="font-size:11px;padding:2px 8px;border-radius:20px;background:${c}22;color:${c}">${L?'롱':'숏'}${p.lev?' '+p.lev+'x':''}</span></div>
+              <div class="mono" style="font-size:13px;color:${T.text};font-weight:700">${usdM(p.val)}</div></div>
+            <div class="mono" style="font-size:11px;color:${T.text3};margin-top:2px">진입 ${hlPx(p.entry)} · 현재 ${hlPx(p.mark)} · 청산 ${hlPx(p.liq)} · 손익 <span style="color:${pctC(p.pnl)}">${p.pnl>=0?'+':''}${usdM(p.pnl)}</span></div></div>`;}).join('');
+    }
+    return `<div style="margin-top:8px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <div><div style="font-size:13px;color:${T.text};font-weight:700">${esc(w.l)}</div><a href="https://hypurrscan.io/address/${w.addr}" class="mono" style="font-size:10px;color:${T.teal};text-decoration:none">${short} · 하이퍼스캔 ↗</a></div>${net}</div>${rows}</div>`;
+  }).join('');
+  return card(`<div style="display:flex;justify-content:space-between;align-items:center">
+      <span style="font-size:14px;font-weight:700;color:${T.text}">🐋 고래 포지션 <span style="font-size:11px;font-weight:400;color:${T.text3}">하이퍼리퀴드 · 1분마다</span></span>
+      <button onclick="whaleRefresh(true)" class="tap" style="padding:4px 10px;background:${T.bg3};color:${T.teal};border-radius:8px;font-size:11px;font-weight:700">${whaleCache.busy?'<span class="spin">↻</span>':'↻'}</button></div>
+    ${body}
+    <div style="font-size:10px;color:${T.text3};line-height:1.6;margin-top:8px">· 하이퍼리퀴드 포지션만 보입니다(다른 거래소 헤지는 안 보임). 트럼프 일가와의 관련은 확인되지 않은 의혹입니다.<br>· 따라 하는 매매는 진입이 늦어 위험합니다 — 참고 지표로만 쓰세요.</div>`,'margin-top:8px');
+}
+
 function dtScreen(){
   const dt=dtState(),mk=dtMarketLabel();
   const subs=[{id:'signal',l:'신호·주문'},{id:'paper',l:'모의매매'},{id:'cfg',l:'설정'}];
@@ -3166,6 +3236,7 @@ function dtScreen(){
     </div>
     <div id="dtScroll" class="scr fade" style="flex:1;padding:0 16px 32px">
       ${idxCard()}
+      ${whaleCard()}
       <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0 2px">
         <div style="font-size:12px;color:${T.text3}"><span style="color:${mk.c};font-weight:700">● ${mk.t}</span> · 갱신 ${upd}${dtCache.busy?` <span class="spin" style="color:${T.teal}">↻</span>`:''}</div>
         <button onclick="dtRefresh(false);idxRefresh(true)" class="tap" style="padding:6px 12px;background:${T.bg3};color:${T.teal};border-radius:8px;font-size:12px;font-weight:700">↻ 새로고침</button>
