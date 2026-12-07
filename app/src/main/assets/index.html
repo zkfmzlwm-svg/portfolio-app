@@ -3193,11 +3193,80 @@ async function whaleRefresh(force){
   if(!(window.HttpBridge&&window.HttpBridge.post)&&typeof fetch!=='function')return;
   if(whaleCache.busy||(!force&&Date.now()-whaleCache.at<60000))return;
   whaleCache.busy=true;if(force&&tab==='daytrade')render();
-  const errs=[];
-  await Promise.all(WHALES.map(w=>whaleFetch(w.addr).then(d=>{whaleCache.data[w.addr]=d;}).catch(e=>errs.push(e&&e.message||'오류'))));
+  const errs=[];let ev=null;
+  await Promise.all(WHALES.map(w=>whaleFetch(w.addr).then(d=>{whaleCache.data[w.addr]=d;ev=whaleCheck(w,d)||ev;}).catch(e=>errs.push(e&&e.message||'오류'))));
   whaleCache.busy=false;whaleCache.at=Date.now();whaleCache.err=errs.length?'조회 실패 ('+errs[0]+')':'';
-  if(tab==='daytrade')render();
+  if(ev||tab==='daytrade')render();
 }
+
+// ── 🔔 큰 전환 알림 (v7.15) — 직전 확인 대비 롱/숏 합계가 크게 바뀌면 알림 + 대응 가이드 ──
+// 앱이 열려 있으면 1분마다(JS), 닫혀 있으면 약 15분마다(WhaleWorker.java) 확인. 직전 값은 둘이 같은 저장소(whale_snap)를 써서 중복 알림을 막는다.
+// 기준을 바꾸면 WhaleWorker.java의 classify도 같이 수정
+const WHALE_BIG=10e6,WHALE_FLIP=5e6,WHALE_REL=0.4;   // 큰 변화: $1천만↑ & 40%↑ · 방향 전환: 순포지션 ±$500만 넘나듦
+function whaleClassify(p,c){
+  if(!p||!c)return null;
+  const n0=p.l-p.s,n1=c.l-c.s;
+  const cut=(a,b)=>a-b>=WHALE_BIG&&(a-b)/a>=WHALE_REL;              // a 직전 → b 지금
+  const add=(a,b)=>b-a>=WHALE_BIG&&(b-a)/Math.max(a,1)>=WHALE_REL;
+  if(n0<=-WHALE_FLIP&&n1>=WHALE_FLIP)return'flip_long';
+  if(n0>=WHALE_FLIP&&n1<=-WHALE_FLIP)return'flip_short';
+  if(cut(p.s,c.s))return'short_cut';
+  if(cut(p.l,c.l))return'long_cut';
+  if(add(p.s,c.s))return'short_add';
+  if(add(p.l,c.l))return'long_add';
+  return null;
+}
+const WHALE_BUY_G=['바로 사지 마세요. 고래는 다른 거래소에서 반대로 헤지하고 있을 수 있습니다.','① 가격이 직전 저항선(예: 5만 달러)을 회복 ② 1시간봉이 60선 위에서 유지 ③ 연준·CPI 같은 큰 이벤트 통과 — 셋이 맞을 때만 소액 분할 매수.','매수 전에 손절선(직전 저점 아래)부터 정하세요.'];
+const WHALE_SELL_G=['신규 매수는 보류하세요.','보유분은 손절선을 다시 확인하고, 반등 때 비중을 줄이세요.'];
+const WHALE_EV={
+  flip_long:{t:'숏→롱 전환',bull:true,d:'하락 베팅을 접고 상승 쪽으로 돌아섰습니다.',g:WHALE_BUY_G},
+  short_cut:{t:'숏 대량 청산',bull:true,d:'하락 베팅을 크게 줄였습니다. 바닥 신호일 수 있습니다.',g:WHALE_BUY_G},
+  long_add:{t:'롱 대량 확대',bull:true,d:'상승 베팅을 크게 늘렸습니다.',g:['이것만으로는 매수 근거가 되지 않습니다.','가격이 저항선을 돌파하고 유지될 때만 소액으로, 손절선을 먼저 정하고 들어가세요.']},
+  flip_short:{t:'롱→숏 전환',bull:false,d:'상승 베팅을 접고 하락 쪽으로 돌아섰습니다.',g:WHALE_SELL_G},
+  short_add:{t:'숏 대량 확대',bull:false,d:'하락 베팅을 크게 늘렸습니다. 추가 하락 위험이 커졌습니다.',g:WHALE_SELL_G},
+  long_cut:{t:'롱 대량 청산',bull:false,d:'상승 베팅을 크게 줄였습니다.',g:WHALE_SELL_G}
+};
+let whaleAlert=null;
+function whaleJson(k,def){try{const v=JSON.parse(Store.get(k)||'null');return v==null?def:v;}catch(e){return def;}}
+function whaleEvents(){const a=whaleJson('whale_events',[]);return Array.isArray(a)?a.filter(e=>e&&WHALE_EV[e.k]):[];}
+function whaleNetText(e){const n=e.l-e.s;return (n>=0?'순롱 ':'순숏 ')+usdM(Math.abs(n))+` (롱 ${usdM(e.l)} · 숏 ${usdM(e.s)})`;}
+// 새 조회값을 직전 값과 비교 → 큰 전환이면 이력 저장·알림. 첫 조회는 기준값만 저장
+function whaleCheck(w,d){
+  const snap=whaleJson('whale_snap',{}),p=snap[w.addr],c={l:d.long,s:d.short,t:d.t};
+  snap[w.addr]=c;Store.set('whale_snap',JSON.stringify(snap));
+  const k=whaleClassify(p,c);if(!k)return null;
+  const top=d.pos[0];
+  const ev={t:Date.now(),addr:w.addr,label:w.l,k,l:c.l,s:c.s,top:top?`${top.coin} ${top.side==='long'?'롱':'숏'}${top.lev?' '+top.lev+'x':''} ${usdM(top.val)}`:''};
+  Store.set('whale_events',JSON.stringify([ev].concat(whaleEvents()).slice(0,30)));
+  whaleAlert=ev;whaleNotify(ev);
+  return ev;
+}
+function whaleNotify(ev){
+  const g=WHALE_EV[ev.k];
+  try{if(window.NotifyBridge&&window.NotifyBridge.notify)window.NotifyBridge.notify(`🐋 ${g.t} — ${ev.label}`,`${whaleNetText(ev)}\n${g.d}\n· `+g.g.join('\n· '));}catch(e){}
+  try{if(navigator.vibrate)navigator.vibrate([300,150,300]);}catch(e){}
+}
+function whaleGuideBox(ev){
+  const g=WHALE_EV[ev.k],c=g.bull?T.green:T.red;
+  return `<div style="font-size:15px;font-weight:800;color:${c}">🐋 ${g.t}</div>
+    <div style="font-size:12px;color:${T.text3};margin-top:2px">${esc(ev.label)} · ${new Date(ev.t+9*3600e3).toISOString().slice(5,16).replace('T',' ')}</div>
+    <div class="mono" style="font-size:12px;color:${T.text};margin-top:8px">${whaleNetText(ev)}${ev.top?`<br>최대 포지션 ${esc(ev.top)}`:''}</div>
+    <div style="font-size:13px;color:${T.text};margin-top:8px">${g.d}</div>
+    <div style="font-size:12px;color:${T.text2};line-height:1.7;margin-top:6px">${g.g.map(x=>'· '+esc(x)).join('<br>')}</div>`;
+}
+// 어느 탭에서든 뜨는 알림 팝업
+function whaleAlertView(){
+  if(!whaleAlert||!WHALE_EV[whaleAlert.k])return'';
+  return `<div style="position:absolute;inset:0;z-index:300;background:#000A;display:flex;align-items:center;justify-content:center;padding:20px">
+    <div style="background:${T.card};border:1px solid ${T.border};border-radius:16px;padding:18px;width:100%;max-width:420px">
+      ${whaleGuideBox(whaleAlert)}
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <button onclick="whaleAlert=null;tab='daytrade';render()" class="tap" style="flex:1;padding:11px;background:${T.teal};color:#000;border-radius:10px;font-size:13px;font-weight:700">단타 탭에서 보기</button>
+        <button onclick="whaleAlert=null;render()" class="tap" style="flex:1;padding:11px;background:${T.bg3};color:${T.text};border-radius:10px;font-size:13px;font-weight:700">닫기</button></div>
+      <div style="font-size:10px;color:${T.text3};margin-top:8px">참고용 알림입니다. 자동 주문은 하지 않습니다.</div></div></div>`;
+}
+// 알림을 눌러 앱이 열렸을 때(MainActivity) 최근 전환을 다시 띄운다
+function whaleOpenFromNotify(){const e=whaleEvents()[0];if(e)whaleAlert=e;tab='daytrade';render();}
 function whaleCard(){
   const hm=t=>new Date(t+9*3600e3).toISOString().slice(11,16);
   const body=WHALES.map(w=>{
@@ -3223,7 +3292,17 @@ function whaleCard(){
       <span style="font-size:14px;font-weight:700;color:${T.text}">🐋 고래 포지션 <span style="font-size:11px;font-weight:400;color:${T.text3}">하이퍼리퀴드 · 1분마다</span></span>
       <button onclick="whaleRefresh(true)" class="tap" style="padding:4px 10px;background:${T.bg3};color:${T.teal};border-radius:8px;font-size:11px;font-weight:700">${whaleCache.busy?'<span class="spin">↻</span>':'↻'}</button></div>
     ${body}
-    <div style="font-size:10px;color:${T.text3};line-height:1.6;margin-top:8px">· 하이퍼리퀴드 포지션만 보입니다(다른 거래소 헤지는 안 보임). 트럼프 일가와의 관련은 확인되지 않은 의혹입니다.<br>· 따라 하는 매매는 진입이 늦어 위험합니다 — 참고 지표로만 쓰세요.</div>`,'margin-top:8px');
+    ${whaleEventsView()}
+    <div style="font-size:10px;color:${T.text3};line-height:1.6;margin-top:8px">· 🔔 큰 전환(롱↔숏 전환, 롱·숏 $1천만↑·40%↑ 증감) 때 알림: 앱이 열려 있으면 1분, 닫혀 있으면 약 15분마다 확인(절전 모드에선 늦어질 수 있음).<br>· 하이퍼리퀴드 포지션만 보입니다(다른 거래소 헤지는 안 보임). 트럼프 일가와의 관련은 확인되지 않은 의혹입니다.<br>· 따라 하는 매매는 진입이 늦어 위험합니다 — 참고 지표로만 쓰세요.</div>`,'margin-top:8px');
+}
+// 최근 큰 전환: 가장 최근 1건은 가이드까지, 나머지는 한 줄
+function whaleEventsView(){
+  const ev=whaleEvents();if(!ev.length)return'';
+  const line=e=>{const g=WHALE_EV[e.k];return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;padding:3px 0"><span style="color:${g.bull?T.green:T.red};font-weight:700">${g.t}</span><span class="mono" style="color:${T.text3}">${new Date(e.t+9*3600e3).toISOString().slice(5,16).replace('T',' ')} · ${(e.l-e.s>=0?'순롱 ':'순숏 ')+usdM(Math.abs(e.l-e.s))}</span></div>`;};
+  return `<div style="margin-top:10px;padding:10px 12px;background:${T.bg2};border-radius:10px">
+    <div style="font-size:11px;font-weight:700;color:${T.text3};margin-bottom:6px">🔔 최근 큰 전환</div>
+    ${whaleGuideBox(ev[0])}
+    ${ev.length>1?`<div style="border-top:1px solid ${T.border};margin-top:8px;padding-top:4px">${ev.slice(1,5).map(line).join('')}</div>`:''}</div>`;
 }
 
 function dtScreen(){
@@ -4706,6 +4785,7 @@ function render(){
     </div>
     ${logs.length?`<div style="position:absolute;top:58px;left:10px;right:10px;z-index:150;background:${T.bg3}EE;border:1px solid ${T.border};border-radius:12px;padding:10px 14px">${logs.map(m=>`<div style="font-size:11px;color:${m.startsWith('✅')?T.green:T.text2};font-family:monospace;margin-bottom:2px">${esc(m)}</div>`).join('')}</div>`:''}
     <div style="flex:1;overflow:hidden;position:relative">${content}</div>
+    ${whaleAlertView()}
     <div style="height:62px;background:${T.bg2};border-top:1px solid ${T.border};display:flex;flex-shrink:0">
       ${TABS.map(t=>`<button onclick="tab='${t.id}';render()" class="tap" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;background:transparent;color:${tab===t.id?T.teal:T.text3};position:relative;padding:4px 0"><span style="font-size:18px">${t.ic}</span><span style="font-size:9px;font-weight:${tab===t.id?700:400}">${t.l}</span>${tab===t.id?`<div style="position:absolute;bottom:0;width:24px;height:2px;background:${T.teal};border-radius:1px"></div>`:''}</button>`).join('')}
     </div>
@@ -4718,6 +4798,10 @@ function render(){
 
 render();
 maybeAutoFetchSwitching();
+// 🐋 고래 전환 감시: 백그라운드 확인(WhaleWorker)이 쓸 지갑 목록을 넘기고, 앱이 열려 있는 동안 어느 탭에서든 1분마다 확인
+Store.set('whale_addrs',JSON.stringify(WHALES));
+whaleRefresh(false);
+if(typeof setInterval==='function')setInterval(()=>whaleRefresh(false),60000);
 </script>
 </body>
 </html>
