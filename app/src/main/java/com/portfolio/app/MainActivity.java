@@ -65,6 +65,30 @@ public class MainActivity extends Activity {
             webView.setBackgroundColor(Color.parseColor("#04080F"));
         }
 
+        // 🐋 고래 큰 전환: 알림 권한(Android 13+) 요청 + 앱이 닫혀 있어도 약 15분마다 확인(WorkManager)
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2001);
+        }
+        try {
+            androidx.work.PeriodicWorkRequest req = new androidx.work.PeriodicWorkRequest.Builder(
+                    WhaleWorker.class, 15, TimeUnit.MINUTES)
+                .setConstraints(new androidx.work.Constraints.Builder()
+                    .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                .build();
+            androidx.work.WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                "whale_watch", androidx.work.ExistingPeriodicWorkPolicy.KEEP, req);
+        } catch (Exception ignored) {
+        }
+
+        // 앱 안에서 감지한 큰 전환 → 시스템 알림(소리·진동)
+        webView.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public void notify(String title, String body) {
+                WhaleWorker.notify(MainActivity.this, title, body);
+            }
+        }, "NotifyBridge");
+
         // 화면 테마(다크/라이트) → 상태바·내비게이션바 색
         webView.addJavascriptInterface(new Object() {
             @JavascriptInterface
@@ -110,6 +134,42 @@ public class MainActivity extends Activity {
                         while ((line = br.readLine()) != null) sb.append(line).append('\n'); // 줄바꿈 보존 (CSV 파싱용)
                         br.close();
 
+                        httpResults.put(callbackId, sb.toString());
+                        final String id = callbackId;
+                        webView.post(() -> webView.evaluateJavascript(
+                            "window.HttpBridge&&window.HttpBridge._deliver('" + id + "')", null));
+                    } catch (Exception e) {
+                        final String id = callbackId;
+                        webView.post(() -> webView.evaluateJavascript(
+                            "window.HttpBridge&&window.HttpBridge._fail('" + id + "')", null));
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                });
+            }
+
+            // JSON POST (하이퍼리퀴드 info API 등). 결과는 get과 같은 _deliver/_fail 프로토콜로 전달
+            @JavascriptInterface
+            public void post(String url, String body, String callbackId) {
+                executor.execute(() -> {
+                    HttpURLConnection conn = null;
+                    try {
+                        conn = (HttpURLConnection) new URL(url).openConnection();
+                        conn.setRequestMethod("POST");
+                        conn.setDoOutput(true);
+                        conn.setRequestProperty("Content-Type", "application/json");
+                        conn.setRequestProperty("Accept", "application/json");
+                        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 Chrome/108.0.0.0");
+                        conn.setConnectTimeout(8000);
+                        conn.setReadTimeout(8000);
+                        try (OutputStream os = conn.getOutputStream()) {
+                            os.write(body.getBytes("UTF-8"));
+                        }
+                        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line).append('\n');
+                        br.close();
                         httpResults.put(callbackId, sb.toString());
                         final String id = callbackId;
                         webView.post(() -> webView.evaluateJavascript(
@@ -299,10 +359,24 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 view.evaluateJavascript("autoUpdateOnLaunch();", null);
+                // 고래 알림을 눌러 앱을 연 경우: 단타 탭 + 최근 전환 가이드 팝업
+                if (getIntent() != null && getIntent().getBooleanExtra(WhaleWorker.EXTRA_WHALE, false)) {
+                    getIntent().removeExtra(WhaleWorker.EXTRA_WHALE);
+                    view.evaluateJavascript("window.whaleOpenFromNotify&&whaleOpenFromNotify();", null);
+                }
             }
         });
 
         webView.loadUrl("file:///android_asset/index.html");
+    }
+
+    // 앱이 열려 있는 상태에서 고래 알림을 누른 경우
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && intent.getBooleanExtra(WhaleWorker.EXTRA_WHALE, false) && webView != null) {
+            webView.evaluateJavascript("window.whaleOpenFromNotify&&whaleOpenFromNotify();", null);
+        }
     }
 
     // 업비트 Open API 서명 요청: JWT(HS256) + (파라미터가 있으면) SHA-512 query_hash 클레임 포함
