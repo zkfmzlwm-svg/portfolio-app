@@ -3158,16 +3158,23 @@ function idxCard(){
     <div style="font-size:10px;color:${T.text3};margin-top:6px">${ser?esc(ser.src)+' · ':''}그래프를 누르거나 끌면 시점별 값${isDay&&!ix.kr?' · 시각은 한국 시간':''}</div>`,'margin-top:10px');
 }
 
-// ── 🐋 고래 포지션 (v7.14) — 하이퍼리퀴드 공개 지갑의 롱/숏을 단타 탭에서 실시간 확인 ──
+// ── 🐋 고래 포지션 (v7.14~) — 하이퍼리퀴드 공개 지갑의 롱/숏을 단타 탭에서 실시간 확인 ──
 // 하이퍼리퀴드는 모든 포지션이 온체인 공개 → 공식 info API(키 불필요, POST)로 1분마다 조회. 참고용, 자동 주문 없음.
-// 지갑을 바꾸거나 늘리려면 WHALES 표만 수정
-const WHALES=[{addr:'0xb317d2bc2d3d2df5fa441b5bae0ab9d8b07283ae',l:'트럼프 내부자 고래 (BitcoinOG)'}];
+// 지갑을 바꾸거나 늘리려면 WHALES 표만 수정 (백그라운드 확인 WhaleWorker도 앱 시작 때 이 목록을 받아 씀)
+// v7.16: 5개 지갑 — 2026-12-07 하이퍼리퀴드 BTC 고래 상위 포지션 중 진입 타이밍이 좋았던 곳을 골랐다(과거 성과가 미래를 보장하지 않음)
+const WHALES=[
+  {addr:'0xb317d2bc2d3d2df5fa441b5bae0ab9d8b07283ae',l:'트럼프 내부자 고래 (BitcoinOG)'},
+  {addr:'0x218a65e21eddeece7a9df38c6bbdd89f692b7da2',l:'고점 숏 고래 (7.8만 달러 진입)'},
+  {addr:'0x3ff54fd26855db3758d0b5ae7aed47440c47f705',l:'최대 BTC 숏 고래'},
+  {addr:'0xcf90cfecf74e631feea816d02e757c0c8e895c0e',l:'6.2만 숏 고래'},
+  {addr:'0x5d2822d7cf7f3aeefa3b92826645b5838b75caca',l:'바닥 롱 고래 (4.3만 달러 진입)'}
+];
 const HL_INFO='https://api.hyperliquid.xyz/info';
 let whaleCache={at:0,busy:false,err:'',data:{}};
 const usdM=n=>{if(n==null||!isFinite(n))return'—';const a=Math.abs(n),sg=n<0?'-':'';
   return sg+'$'+(a>=1e9?(a/1e9).toFixed(2)+'B':a>=1e6?(a/1e6).toFixed(1)+'M':a>=1e3?(a/1e3).toFixed(1)+'K':a.toFixed(0));};
 const hlPx=n=>n==null||!isFinite(n)||n<=0?'—':n>=1000?Math.round(n).toLocaleString('en-US'):n>=1?n.toFixed(2):String(+n.toPrecision(4));
-// clearinghouseState 응답 → 포지션 목록(명목가 큰 순). szi>0 롱, <0 숏. 숫자는 문자열로 옴
+// clearinghouseState 응답 → 포지션 목록(명목가 큰 순). szi>0 롱, <0 숏. 숫자는 문자열로 옴. btc = BTC 순포지션(롱 +, 숏 −)
 function whaleParse(j){
   const pos=(j&&Array.isArray(j.assetPositions)?j.assetPositions:[]).map(a=>a&&a.position).filter(p=>p&&+p.szi).map(p=>{
     const szi=+p.szi,sz=Math.abs(szi),val=Math.abs(+p.positionValue||0);
@@ -3176,7 +3183,8 @@ function whaleParse(j){
   }).sort((a,b)=>b.val-a.val);
   const ms=j&&(j.marginSummary||j.crossMarginSummary)||{};
   const sum=s=>pos.filter(p=>p.side===s).reduce((t,p)=>t+p.val,0);
-  return{pos,acct:+ms.accountValue||0,long:sum('long'),short:sum('short'),t:j&&+j.time||Date.now()};
+  const btc=pos.filter(p=>p.coin==='BTC').reduce((t,p)=>t+(p.side==='long'?p.val:-p.val),0);
+  return{pos,acct:+ms.accountValue||0,long:sum('long'),short:sum('short'),btc,t:j&&+j.time||Date.now()};
 }
 // 앱: 네이티브 HttpBridge.post(CORS 무관) · 브라우저(테스트): fetch
 function nativePost(url,body){
@@ -3193,16 +3201,19 @@ async function whaleRefresh(force){
   if(!(window.HttpBridge&&window.HttpBridge.post)&&typeof fetch!=='function')return;
   if(whaleCache.busy||(!force&&Date.now()-whaleCache.at<60000))return;
   whaleCache.busy=true;if(force&&tab==='daytrade')render();
-  const errs=[];let ev=null;
-  await Promise.all(WHALES.map(w=>whaleFetch(w.addr).then(d=>{whaleCache.data[w.addr]=d;ev=whaleCheck(w,d)||ev;}).catch(e=>errs.push(e&&e.message||'오류'))));
-  whaleCache.busy=false;whaleCache.at=Date.now();whaleCache.err=errs.length?'조회 실패 ('+errs[0]+')':'';
+  const errs=[],fresh={};
+  await Promise.all(WHALES.map(w=>whaleFetch(w.addr).then(d=>{whaleCache.data[w.addr]=d;fresh[w.addr]=d;whaleCheck(w,d);}).catch(e=>errs.push(e&&e.message||'오류'))));
+  const ev=whaleConsCheck(fresh);
+  whaleCache.busy=false;whaleCache.at=Date.now();whaleCache.err=errs.length?`조회 실패 ${errs.length}곳 (${errs[0]})`:'';
   if(ev||tab==='daytrade')render();
 }
 
-// ── 🔔 큰 전환 알림 (v7.15) — 직전 확인 대비 롱/숏 합계가 크게 바뀌면 알림 + 대응 가이드 ──
-// 앱이 열려 있으면 1분마다(JS), 닫혀 있으면 약 15분마다(WhaleWorker.java) 확인. 직전 값은 둘이 같은 저장소(whale_snap)를 써서 중복 알림을 막는다.
-// 기준을 바꾸면 WhaleWorker.java의 classify도 같이 수정
-const WHALE_BIG=10e6,WHALE_FLIP=5e6,WHALE_REL=0.4;   // 큰 변화: $1천만↑ & 40%↑ · 방향 전환: 순포지션 ±$500만 넘나듦
+// ── 🔔 고래 알림 ──
+// v7.16 합의 알림: 5개 지갑 중 3개 이상이 BTC 같은 방향(롱/숏)으로 모이는 순간에만 알림(소리·팝업). 개별 지갑 큰 전환(v7.15)은 이력에만 남김.
+// 앱이 열려 있으면 1분마다(JS), 닫혀 있으면 약 15분마다(WhaleWorker.java) 확인. 직전 값(whale_snap·whale_cons)은 둘이 같은 저장소를 써서 중복 알림을 막는다.
+// 기준을 바꾸면 WhaleWorker.java의 classify·consensus도 같이 수정
+const WHALE_BIG=10e6,WHALE_FLIP=5e6,WHALE_REL=0.4;   // 개별 큰 변화: $1천만↑ & 40%↑ · 방향 전환: 순포지션 ±$500만 넘나듦
+const WHALE_CONS_N=3,WHALE_BTC_MIN=1e6;              // 합의: 3개 이상 · BTC 순포지션 $100만 미만은 중립
 function whaleClassify(p,c){
   if(!p||!c)return null;
   const n0=p.l-p.s,n1=c.l-c.s;
@@ -3216,9 +3227,20 @@ function whaleClassify(p,c){
   if(add(p.l,c.l))return'long_add';
   return null;
 }
+const whaleStance=d=>!d?'none':d.btc>=WHALE_BTC_MIN?'long':d.btc<=-WHALE_BTC_MIN?'short':'none';
+// 이번 조회 결과의 BTC 방향 집계 → 합의 방향. 3곳 미만만 조회되면 판단 보류(null)
+function whaleConsensus(fresh){
+  const ws=WHALES.filter(w=>fresh&&fresh[w.addr]);if(ws.length<WHALE_CONS_N)return null;
+  const st=ws.map(w=>({l:w.l,s:whaleStance(fresh[w.addr])}));
+  const L=st.filter(x=>x.s==='long'),S=st.filter(x=>x.s==='short');
+  return{dir:L.length>=WHALE_CONS_N?'long':S.length>=WHALE_CONS_N?'short':'none',L:L.length,S:S.length,N:st.length-L.length-S.length,
+    who:(L.length>=WHALE_CONS_N?L:S.length>=WHALE_CONS_N?S:[]).map(x=>x.l)};
+}
 const WHALE_BUY_G=['바로 사지 마세요. 고래는 다른 거래소에서 반대로 헤지하고 있을 수 있습니다.','① 가격이 직전 저항선(예: 5만 달러)을 회복 ② 1시간봉이 60선 위에서 유지 ③ 연준·CPI 같은 큰 이벤트 통과 — 셋이 맞을 때만 소액 분할 매수.','매수 전에 손절선(직전 저점 아래)부터 정하세요.'];
 const WHALE_SELL_G=['신규 매수는 보류하세요.','보유분은 손절선을 다시 확인하고, 반등 때 비중을 줄이세요.'];
 const WHALE_EV={
+  cons_long:{t:'고래 롱 합의',bull:true,cons:true,d:`추적 중인 고래 ${WHALES.length}곳 중 ${WHALE_CONS_N}곳 이상이 BTC 롱으로 모였습니다.`,g:WHALE_BUY_G},
+  cons_short:{t:'고래 숏 합의',bull:false,cons:true,d:`추적 중인 고래 ${WHALES.length}곳 중 ${WHALE_CONS_N}곳 이상이 BTC 숏으로 모였습니다.`,g:WHALE_SELL_G},
   flip_long:{t:'숏→롱 전환',bull:true,d:'하락 베팅을 접고 상승 쪽으로 돌아섰습니다.',g:WHALE_BUY_G},
   short_cut:{t:'숏 대량 청산',bull:true,d:'하락 베팅을 크게 줄였습니다. 바닥 신호일 수 있습니다.',g:WHALE_BUY_G},
   long_add:{t:'롱 대량 확대',bull:true,d:'상승 베팅을 크게 늘렸습니다.',g:['이것만으로는 매수 근거가 되지 않습니다.','가격이 저항선을 돌파하고 유지될 때만 소액으로, 손절선을 먼저 정하고 들어가세요.']},
@@ -3229,16 +3251,29 @@ const WHALE_EV={
 let whaleAlert=null;
 function whaleJson(k,def){try{const v=JSON.parse(Store.get(k)||'null');return v==null?def:v;}catch(e){return def;}}
 function whaleEvents(){const a=whaleJson('whale_events',[]);return Array.isArray(a)?a.filter(e=>e&&WHALE_EV[e.k]):[];}
-function whaleNetText(e){const n=e.l-e.s;return (n>=0?'순롱 ':'순숏 ')+usdM(Math.abs(n))+` (롱 ${usdM(e.l)} · 숏 ${usdM(e.s)})`;}
-// 새 조회값을 직전 값과 비교 → 큰 전환이면 이력 저장·알림. 첫 조회는 기준값만 저장
+function whaleAddEvent(ev){Store.set('whale_events',JSON.stringify([ev].concat(whaleEvents()).slice(0,30)));}
+function whaleNetText(e){
+  if(WHALE_EV[e.k]&&WHALE_EV[e.k].cons)return `BTC 롱 ${e.L} · 숏 ${e.S} · 중립 ${e.N} (지갑 ${e.L+e.S+e.N}곳)`;
+  const n=e.l-e.s;return (n>=0?'순롱 ':'순숏 ')+usdM(Math.abs(n))+` (롱 ${usdM(e.l)} · 숏 ${usdM(e.s)})`;
+}
+// 개별 지갑: 직전 값과 비교 → 큰 전환이면 이력에만 저장(알림 없음). 첫 조회는 기준값만 저장
 function whaleCheck(w,d){
   const snap=whaleJson('whale_snap',{}),p=snap[w.addr],c={l:d.long,s:d.short,t:d.t};
   snap[w.addr]=c;Store.set('whale_snap',JSON.stringify(snap));
   const k=whaleClassify(p,c);if(!k)return null;
   const top=d.pos[0];
   const ev={t:Date.now(),addr:w.addr,label:w.l,k,l:c.l,s:c.s,top:top?`${top.coin} ${top.side==='long'?'롱':'숏'}${top.lev?' '+top.lev+'x':''} ${usdM(top.val)}`:''};
-  Store.set('whale_events',JSON.stringify([ev].concat(whaleEvents()).slice(0,30)));
-  whaleAlert=ev;whaleNotify(ev);
+  whaleAddEvent(ev);
+  return ev;
+}
+// 합의: 직전 합의 방향과 달라져 롱/숏 합의가 새로 생기면 알림(소리·진동·팝업). 첫 판단은 기준값만 저장
+function whaleConsCheck(fresh){
+  const c=whaleConsensus(fresh);if(!c)return null;
+  const p=whaleJson('whale_cons',null);
+  Store.set('whale_cons',JSON.stringify({dir:c.dir,L:c.L,S:c.S,N:c.N,t:Date.now()}));
+  if(!p||p.dir===c.dir||c.dir==='none')return null;
+  const ev={t:Date.now(),k:c.dir==='long'?'cons_long':'cons_short',label:`고래 ${WHALES.length}곳 합의`,L:c.L,S:c.S,N:c.N,top:c.who.join(', ')};
+  whaleAddEvent(ev);whaleAlert=ev;whaleNotify(ev);
   return ev;
 }
 function whaleNotify(ev){
@@ -3246,11 +3281,12 @@ function whaleNotify(ev){
   try{if(window.NotifyBridge&&window.NotifyBridge.notify)window.NotifyBridge.notify(`🐋 ${g.t} — ${ev.label}`,`${whaleNetText(ev)}\n${g.d}\n· `+g.g.join('\n· '));}catch(e){}
   try{if(navigator.vibrate)navigator.vibrate([300,150,300]);}catch(e){}
 }
+const whaleTs=t=>new Date(t+9*3600e3).toISOString().slice(5,16).replace('T',' ');
 function whaleGuideBox(ev){
   const g=WHALE_EV[ev.k],c=g.bull?T.green:T.red;
   return `<div style="font-size:15px;font-weight:800;color:${c}">🐋 ${g.t}</div>
-    <div style="font-size:12px;color:${T.text3};margin-top:2px">${esc(ev.label)} · ${new Date(ev.t+9*3600e3).toISOString().slice(5,16).replace('T',' ')}</div>
-    <div class="mono" style="font-size:12px;color:${T.text};margin-top:8px">${whaleNetText(ev)}${ev.top?`<br>최대 포지션 ${esc(ev.top)}`:''}</div>
+    <div style="font-size:12px;color:${T.text3};margin-top:2px">${esc(ev.label)} · ${whaleTs(ev.t)}</div>
+    <div class="mono" style="font-size:12px;color:${T.text};margin-top:8px">${whaleNetText(ev)}${ev.top?`<br>${g.cons?(g.bull?'롱':'숏')+' 쪽':'최대 포지션'} ${esc(ev.top)}`:''}</div>
     <div style="font-size:13px;color:${T.text};margin-top:8px">${g.d}</div>
     <div style="font-size:12px;color:${T.text2};line-height:1.7;margin-top:6px">${g.g.map(x=>'· '+esc(x)).join('<br>')}</div>`;
 }
@@ -3265,44 +3301,46 @@ function whaleAlertView(){
         <button onclick="whaleAlert=null;render()" class="tap" style="flex:1;padding:11px;background:${T.bg3};color:${T.text};border-radius:10px;font-size:13px;font-weight:700">닫기</button></div>
       <div style="font-size:10px;color:${T.text3};margin-top:8px">참고용 알림입니다. 자동 주문은 하지 않습니다.</div></div></div>`;
 }
-// 알림을 눌러 앱이 열렸을 때(MainActivity) 최근 전환을 다시 띄운다
-function whaleOpenFromNotify(){const e=whaleEvents()[0];if(e)whaleAlert=e;tab='daytrade';render();}
+// 알림을 눌러 앱이 열렸을 때(MainActivity) 가장 최근 합의 알림(없으면 최근 이력)을 다시 띄운다
+function whaleOpenFromNotify(){const ev=whaleEvents(),e=ev.find(x=>WHALE_EV[x.k].cons)||ev[0];if(e)whaleAlert=e;tab='daytrade';render();}
 function whaleCard(){
   const hm=t=>new Date(t+9*3600e3).toISOString().slice(11,16);
+  const c=whaleConsensus(whaleCache.data);
+  const cons=c?`<div style="margin-top:8px;padding:8px 10px;background:${T.bg2};border-radius:10px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <span class="mono" style="font-size:12px;color:${T.text}">BTC 롱 <b style="color:${T.green}">${c.L}</b> · 숏 <b style="color:${T.red}">${c.S}</b> · 중립 ${c.N}</span>
+      ${c.dir==='long'?dtBadge('롱 합의',T.green):c.dir==='short'?dtBadge('숏 합의',T.red):dtBadge('합의 없음',T.text3)}</div>`:'';
   const body=WHALES.map(w=>{
     const d=whaleCache.data[w.addr],short=w.addr.slice(0,6)+'…'+w.addr.slice(-4);
-    let net='',rows='';
-    if(!d)rows=`<div style="font-size:12px;color:${whaleCache.err?T.amber:T.text3};padding:6px 0">${whaleCache.busy?'불러오는 중…':whaleCache.err?'⚠ '+esc(whaleCache.err):'앱에서 열면 표시됩니다'}</div>`;
-    else if(!d.pos.length){net=dtBadge('포지션 없음',T.text3);rows=`<div style="font-size:12px;color:${T.text3};padding:6px 0">열린 포지션 없음 · 계정 ${usdM(d.acct)}</div>`;}
+    let badge='',rows='';
+    if(!d)rows=`<div style="font-size:12px;color:${whaleCache.err?T.amber:T.text3};padding:4px 0">${whaleCache.busy?'불러오는 중…':whaleCache.err?'⚠ 조회 실패':'앱에서 열면 표시됩니다'}</div>`;
     else{
-      const n=d.long-d.short;net=dtBadge((n>=0?'순롱 ':'순숏 ')+usdM(Math.abs(n)),n>=0?T.green:T.red);
-      rows=`<div class="mono" style="font-size:11px;color:${T.text2};margin:4px 0 2px">계정 ${usdM(d.acct)} · 롱 <span style="color:${T.green}">${usdM(d.long)}</span> · 숏 <span style="color:${T.red}">${usdM(d.short)}</span> · ${hm(d.t)} 기준</div>`+
-        d.pos.slice(0,6).map(p=>{const L=p.side==='long',c=L?T.green:T.red;
-          return `<div style="padding:7px 0;border-top:1px solid ${T.border}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <div style="font-size:13px;color:${T.text};font-weight:700">${esc(p.coin)} <span style="font-size:11px;padding:2px 8px;border-radius:20px;background:${c}22;color:${c}">${L?'롱':'숏'}${p.lev?' '+p.lev+'x':''}</span></div>
-              <div class="mono" style="font-size:13px;color:${T.text};font-weight:700">${usdM(p.val)}</div></div>
-            <div class="mono" style="font-size:11px;color:${T.text3};margin-top:2px">진입 ${hlPx(p.entry)} · 현재 ${hlPx(p.mark)} · 청산 ${hlPx(p.liq)} · 손익 <span style="color:${pctC(p.pnl)}">${p.pnl>=0?'+':''}${usdM(p.pnl)}</span></div></div>`;}).join('');
+      const st=whaleStance(d);
+      badge=dtBadge(st==='long'?'BTC 롱 '+usdM(d.btc):st==='short'?'BTC 숏 '+usdM(-d.btc):'BTC 중립',st==='long'?T.green:st==='short'?T.red:T.text3);
+      const b=d.pos.find(p=>p.coin==='BTC'),others=d.pos.filter(p=>p.coin!=='BTC');
+      rows=(b?`<div class="mono" style="font-size:11px;color:${T.text3};margin-top:3px">BTC <span style="color:${b.side==='long'?T.green:T.red}">${b.side==='long'?'롱':'숏'}${b.lev?' '+b.lev+'x':''}</span> · 진입 ${hlPx(b.entry)} · 현재 ${hlPx(b.mark)} · 청산 ${hlPx(b.liq)} · 손익 <span style="color:${pctC(b.pnl)}">${b.pnl>=0?'+':''}${usdM(b.pnl)}</span></div>`:'')+
+        `<div class="mono" style="font-size:10px;color:${T.text3};margin-top:2px">계정 ${usdM(d.acct)}${others.length?` · 그 외 ${others.slice(0,3).map(p=>esc(p.coin)+(p.side==='long'?' 롱 ':' 숏 ')+usdM(p.val)).join(', ')}${others.length>3?' 등':''}`:''} · ${hm(d.t)}</div>`;
     }
-    return `<div style="margin-top:8px">
+    return `<div style="padding:8px 0;border-top:1px solid ${T.border}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <div><div style="font-size:13px;color:${T.text};font-weight:700">${esc(w.l)}</div><a href="https://hypurrscan.io/address/${w.addr}" class="mono" style="font-size:10px;color:${T.teal};text-decoration:none">${short} · 하이퍼스캔 ↗</a></div>${net}</div>${rows}</div>`;
+        <div><div style="font-size:13px;color:${T.text};font-weight:700">${esc(w.l)}</div><a href="https://hypurrscan.io/address/${w.addr}" class="mono" style="font-size:10px;color:${T.teal};text-decoration:none">${short} · 하이퍼스캔 ↗</a></div>${badge}</div>${rows}</div>`;
   }).join('');
   return card(`<div style="display:flex;justify-content:space-between;align-items:center">
-      <span style="font-size:14px;font-weight:700;color:${T.text}">🐋 고래 포지션 <span style="font-size:11px;font-weight:400;color:${T.text3}">하이퍼리퀴드 · 1분마다</span></span>
+      <span style="font-size:14px;font-weight:700;color:${T.text}">🐋 고래 포지션 <span style="font-size:11px;font-weight:400;color:${T.text3}">하이퍼리퀴드 ${WHALES.length}곳 · 1분마다</span></span>
       <button onclick="whaleRefresh(true)" class="tap" style="padding:4px 10px;background:${T.bg3};color:${T.teal};border-radius:8px;font-size:11px;font-weight:700">${whaleCache.busy?'<span class="spin">↻</span>':'↻'}</button></div>
-    ${body}
+    ${cons}
+    <div style="margin-top:6px">${body}</div>
     ${whaleEventsView()}
-    <div style="font-size:10px;color:${T.text3};line-height:1.6;margin-top:8px">· 🔔 큰 전환(롱↔숏 전환, 롱·숏 $1천만↑·40%↑ 증감) 때 알림: 앱이 열려 있으면 1분, 닫혀 있으면 약 15분마다 확인(절전 모드에선 늦어질 수 있음).<br>· 하이퍼리퀴드 포지션만 보입니다(다른 거래소 헤지는 안 보임). 트럼프 일가와의 관련은 확인되지 않은 의혹입니다.<br>· 따라 하는 매매는 진입이 늦어 위험합니다 — 참고 지표로만 쓰세요.</div>`,'margin-top:8px');
+    <div style="font-size:10px;color:${T.text3};line-height:1.6;margin-top:8px">· 🔔 알림: ${WHALES.length}곳 중 ${WHALE_CONS_N}곳 이상이 BTC 같은 방향(롱/숏)으로 새로 모일 때. 앱이 열려 있으면 1분, 닫혀 있으면 약 15분마다 확인(절전 모드에선 늦어질 수 있음). 지갑별 큰 전환은 아래 이력에만 남깁니다.<br>· BTC 순포지션 $100만 미만은 중립으로 봅니다. 하이퍼리퀴드 포지션만 보입니다(다른 거래소 헤지는 안 보임). 트럼프 일가와의 관련은 확인되지 않은 의혹입니다.<br>· 지갑은 최근 성과로 골랐을 뿐 앞으로도 맞는다는 보장이 없습니다. 따라 하는 매매는 진입이 늦어 위험합니다 — 참고 지표로만 쓰세요.</div>`,'margin-top:8px');
 }
-// 최근 큰 전환: 가장 최근 1건은 가이드까지, 나머지는 한 줄
+// 최근 이력: 합의 알림이 있으면 그 가이드를, 없으면 가장 최근 1건 가이드 + 나머지 한 줄
 function whaleEventsView(){
   const ev=whaleEvents();if(!ev.length)return'';
-  const line=e=>{const g=WHALE_EV[e.k];return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;padding:3px 0"><span style="color:${g.bull?T.green:T.red};font-weight:700">${g.t}</span><span class="mono" style="color:${T.text3}">${new Date(e.t+9*3600e3).toISOString().slice(5,16).replace('T',' ')} · ${(e.l-e.s>=0?'순롱 ':'순숏 ')+usdM(Math.abs(e.l-e.s))}</span></div>`;};
+  const main=ev.find(e=>WHALE_EV[e.k].cons)||ev[0],rest=ev.filter(e=>e!==main).slice(0,5);
+  const line=e=>{const g=WHALE_EV[e.k];return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;padding:3px 0"><span style="color:${g.bull?T.green:T.red};font-weight:700">${g.t}</span><span class="mono" style="color:${T.text3};text-align:right">${whaleTs(e.t)} · ${esc(g.cons?`롱 ${e.L}·숏 ${e.S}`:e.label)}</span></div>`;};
   return `<div style="margin-top:10px;padding:10px 12px;background:${T.bg2};border-radius:10px">
-    <div style="font-size:11px;font-weight:700;color:${T.text3};margin-bottom:6px">🔔 최근 큰 전환</div>
-    ${whaleGuideBox(ev[0])}
-    ${ev.length>1?`<div style="border-top:1px solid ${T.border};margin-top:8px;padding-top:4px">${ev.slice(1,5).map(line).join('')}</div>`:''}</div>`;
+    <div style="font-size:11px;font-weight:700;color:${T.text3};margin-bottom:6px">🔔 최근 알림·전환</div>
+    ${whaleGuideBox(main)}
+    ${rest.length?`<div style="border-top:1px solid ${T.border};margin-top:8px;padding-top:4px">${rest.map(line).join('')}</div>`:''}</div>`;
 }
 
 function dtScreen(){
