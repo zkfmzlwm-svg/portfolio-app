@@ -430,7 +430,7 @@ run('portfolio.switching=JSON.parse(JSON.stringify(INIT.switching))');
  ok(run('usdM(72000000)')==='$72.0M'&&run('usdM(-1.25e9)')==='-$1.25B'&&run('hlPx(71148.2)')==='71,148'&&run('hlPx(null)')==='—','v7.14 금액·가격 표기');
  run(`whaleCache.data[WHALES[0].addr]=whaleParse(_wj)`);
  const h=run('whaleCard()');
- ok(h.includes('순숏 $68.9M')&&h.includes('BTC')&&h.includes('숏 40x')&&h.includes('hypurrscan.io/address/0xb317'),'v7.14 고래 카드 렌더');
+ ok(h.includes('BTC 숏 $72.0M')&&h.includes('숏 40x')&&h.includes('그 외 ETH 롱 $3.1M')&&h.includes('hypurrscan.io/address/0xb317'),'v7.14 고래 카드 렌더 (v7.16 BTC 중심)');
  ok(run('dtScreen()').includes('🐋 고래 포지션'),'v7.14 단타 탭에 고래 카드');
  run('whaleCache.data={}');ok(run('whaleCard()').includes('앱에서 열면 표시됩니다'),'v7.14 데이터 없을 때 안내');}
 // v7.15: 🔔 고래 큰 전환 판정·알림·가이드
@@ -450,15 +450,37 @@ run('portfolio.switching=JSON.parse(JSON.stringify(INIT.switching))');
  ok(run('whaleCheck(WHALES[0],_w1)')===null&&JSON.parse(run("Store.get('whale_snap')"))[run('WHALES[0].addr')].s===80e6,'v7.15 첫 조회 기준값 저장');
  const ev=run('whaleCheck(WHALES[0],_w2)');
  ok(ev&&ev.k==='flip_long'&&ev.top==='BTC 롱 20x $60.0M','v7.15 전환 감지 이벤트');
- ok(run('whaleEvents().length')===1&&run('whaleAlert&&whaleAlert.k')==='flip_long','v7.15 이력 저장·팝업 상태');
+ ok(run('whaleEvents().length')===1&&run('whaleAlert')===null,'v7.15 이력 저장 (v7.16: 지갑별 전환은 팝업·알림 없음)');
  ok(run('whaleCheck(WHALES[0],_w2)')===null&&run('whaleEvents().length')===1,'v7.15 같은 값 재조회는 중복 알림 없음');
- const pop=run('whaleAlertView()');
+ run('whaleAlert=whaleEvents()[0]');const pop=run('whaleAlertView()');
  ok(pop.includes('숏→롱 전환')&&pop.includes('순롱 $60.0M')&&pop.includes('바로 사지 마세요')&&pop.includes('단타 탭에서 보기'),'v7.15 팝업 가이드');
  run('whaleCache.data[WHALES[0].addr]=whaleParse(_wj)');
- ok(run('whaleCard()').includes('🔔 최근 큰 전환'),'v7.15 고래 카드에 최근 전환');
+ ok(run('whaleCard()').includes('🔔 최근 알림·전환'),'v7.15 고래 카드에 최근 전환');
  run(`tab='home'`);run('whaleOpenFromNotify()');ok(run('tab')==='daytrade'&&run('whaleAlert.k')==='flip_long','v7.15 알림 눌러 열기 → 단타 탭·팝업');
  run(`Store.set('whale_events','[{"k":"bogus"},null]')`);ok(run('whaleEvents().length')===0&&run(`whaleAlert=null;whaleAlertView()`)==='','v7.15 깨진 이력 무시');
  run(`Store.set('whale_events','[]');Store.set('whale_snap','{}');whaleAlert=null;tab='home'`);}
+// v7.16: 🐋 고래 5곳 · 3곳 이상 BTC 같은 방향이면 합의 알림
+{ok(run('WHALES.length')===5&&new Set(run('WHALES.map(w=>w.addr)')).size===5&&run("WHALES.every(w=>/^0x[0-9a-f]{40}$/.test(w.addr))"),'v7.16 지갑 5곳, 주소 형식·중복 없음');
+ ok(run('whaleParse(_wj).btc')===-72000000,'v7.16 BTC 순포지션(숏 −)');
+ const mk=b=>({pos:[],long:Math.max(b,0),short:Math.max(-b,0),btc:b,acct:0,t:1});
+ const F=arr=>{const o={};run('WHALES').forEach((w,i)=>{if(arr[i]!==undefined)o[w.addr]=mk(arr[i]);});sandbox._f=o;};
+ F([-5e6,-80e6,-90e6,-30e6,60e6]);let c=run('whaleConsensus(_f)');
+ ok(c.dir==='short'&&c.S===4&&c.L===1&&c.N===0&&c.who.length===4,'v7.16 숏 4·롱 1 → 숏 합의');
+ F([0,5e5,-90e6,40e6,60e6]);c=run('whaleConsensus(_f)');ok(c.dir==='none'&&c.N===2&&c.L===2,'v7.16 $100만 미만은 중립, 2:1은 합의 없음');
+ F([-5e6,-80e6]);ok(run('whaleConsensus(_f)')===null,'v7.16 3곳 미만 조회면 판단 보류');
+ run(`Store.set('whale_cons','null');Store.set('whale_events','[]');whaleAlert=null`);
+ F([-5e6,-80e6,-90e6,-30e6,60e6]);ok(run('whaleConsCheck(_f)')===null&&JSON.parse(run("Store.get('whale_cons')")).dir==='short','v7.16 첫 판단은 기준값만');
+ ok(run('whaleConsCheck(_f)')===null,'v7.16 같은 합의 유지 → 알림 없음');
+ F([-5e6,20e6,-90e6,10e6,60e6]);let ev=run('whaleConsCheck(_f)');
+ ok(ev&&ev.k==='cons_long'&&ev.L===3&&ev.S===2&&run('whaleAlert.k')==='cons_long','v7.16 숏 합의 → 롱 합의 전환 알림');
+ const pop=run('whaleAlertView()');ok(pop.includes('고래 롱 합의')&&pop.includes('BTC 롱 3 · 숏 2')&&pop.includes('롱 쪽')&&pop.includes('바로 사지 마세요'),'v7.16 합의 팝업 가이드');
+ F([-5e6,20e6,-90e6,0,60e6]);ok(run('whaleConsCheck(_f)')===null&&JSON.parse(run("Store.get('whale_cons')")).dir==='none','v7.16 합의 해제는 알림 없음');
+ F([-5e6,-20e6,-90e6,0,60e6]);ev=run('whaleConsCheck(_f)');ok(ev&&ev.k==='cons_short'&&ev.S===3,'v7.16 합의 없음 → 숏 합의 알림');
+ run('whaleCache.data=_f');const h=run('whaleCard()');
+ ok(h.includes('BTC 롱 <b')&&h.includes('숏 합의')&&h.includes('고래 숏 합의')&&h.includes('하이퍼리퀴드 5곳'),'v7.16 카드 합의 요약·이력');
+ run(`tab='home';whaleAlert=null`);run(`Store.set('whale_events',JSON.stringify([{t:2,k:'flip_long',label:'x',l:1,s:0},{t:1,k:'cons_short',label:'y',L:1,S:3,N:1,top:'a'}]))`);
+ run('whaleOpenFromNotify()');ok(run('whaleAlert.k')==='cons_short','v7.16 알림 열기는 합의 알림 우선');
+ run(`Store.set('whale_events','[]');Store.set('whale_cons','null');Store.set('whale_snap','{}');whaleAlert=null;whaleCache.data={};tab='home'`);}
 // v7.7.1: 앱을 한동안 안 열어 ISM 달이 비면 빠진 달도 조회 (MA3 끊김 방지)
 (async()=>{
   run("portfolio.switching.ism=portfolio.switching.ism.filter(d=>d.ym<='2026-07')");
