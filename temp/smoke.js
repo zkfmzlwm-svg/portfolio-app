@@ -431,7 +431,7 @@ run('portfolio.switching=JSON.parse(JSON.stringify(INIT.switching))');
  run(`whaleCache.data[WHALES[0].addr]=whaleParse(_wj)`);
  const h=run('whaleCard()');
  ok(h.includes('BTC 숏 $72.0M')&&h.includes('숏 40x')&&h.includes('그 외 ETH 롱 $3.1M')&&h.includes('hypurrscan.io/address/0xb317'),'v7.14 고래 카드 렌더 (v7.16 BTC 중심)');
- ok(run('dtScreen()').includes('🐋 고래 포지션'),'v7.14 단타 탭에 고래 카드');
+ ok(run('dtScreen()').includes('🐋 고래 지표'),'v7.14 단타 탭에 고래 카드 (v7.17 고래 지표)');
  run('whaleCache.data={}');ok(run('whaleCard()').includes('앱에서 열면 표시됩니다'),'v7.14 데이터 없을 때 안내');}
 // v7.15: 🔔 고래 큰 전환 판정·알림·가이드
 {const C=(p,c)=>{sandbox._p=p;sandbox._c=c;return run('whaleClassify(_p,_c)');};
@@ -459,28 +459,40 @@ run('portfolio.switching=JSON.parse(JSON.stringify(INIT.switching))');
  run(`tab='home'`);run('whaleOpenFromNotify()');ok(run('tab')==='daytrade'&&run('whaleAlert.k')==='flip_long','v7.15 알림 눌러 열기 → 단타 탭·팝업');
  run(`Store.set('whale_events','[{"k":"bogus"},null]')`);ok(run('whaleEvents().length')===0&&run(`whaleAlert=null;whaleAlertView()`)==='','v7.15 깨진 이력 무시');
  run(`Store.set('whale_events','[]');Store.set('whale_snap','{}');whaleAlert=null;tab='home'`);}
-// v7.16: 🐋 고래 5곳 · 3곳 이상 BTC 같은 방향이면 합의 알림
-{ok(run('WHALES.length')===5&&new Set(run('WHALES.map(w=>w.addr)')).size===5&&run("WHALES.every(w=>/^0x[0-9a-f]{40}$/.test(w.addr))"),'v7.16 지갑 5곳, 주소 형식·중복 없음');
+// v7.17: 🐋 고래 집단 지표 (1천 BTC+ 주소·거래소 순유입·장기보유 추정) + 보조 지갑
+{ok(run('WHALES.length')===1&&run("WHALES[0].addr")==='0xb317d2bc2d3d2df5fa441b5bae0ab9d8b07283ae','v7.17 보조 지갑: 트럼프 내부자 고래만');
  ok(run('whaleParse(_wj).btc')===-72000000,'v7.16 BTC 순포지션(숏 −)');
- const mk=b=>({pos:[],long:Math.max(b,0),short:Math.max(-b,0),btc:b,acct:0,t:1});
- const F=arr=>{const o={};run('WHALES').forEach((w,i)=>{if(arr[i]!==undefined)o[w.addr]=mk(arr[i]);});sandbox._f=o;};
- F([-5e6,-80e6,-90e6,-30e6,60e6]);let c=run('whaleConsensus(_f)');
- ok(c.dir==='short'&&c.S===4&&c.L===1&&c.N===0&&c.who.length===4,'v7.16 숏 4·롱 1 → 숏 합의');
- F([0,5e5,-90e6,40e6,60e6]);c=run('whaleConsensus(_f)');ok(c.dir==='none'&&c.N===2&&c.L===2,'v7.16 $100만 미만은 중립, 2:1은 합의 없음');
- F([-5e6,-80e6]);ok(run('whaleConsensus(_f)')===null,'v7.16 3곳 미만 조회면 판단 보류');
- run(`Store.set('whale_cons','null');Store.set('whale_events','[]');whaleAlert=null`);
- F([-5e6,-80e6,-90e6,-30e6,60e6]);ok(run('whaleConsCheck(_f)')===null&&JSON.parse(run("Store.get('whale_cons')")).dir==='short','v7.16 첫 판단은 기준값만');
- ok(run('whaleConsCheck(_f)')===null,'v7.16 같은 합의 유지 → 알림 없음');
- F([-5e6,20e6,-90e6,10e6,60e6]);let ev=run('whaleConsCheck(_f)');
- ok(ev&&ev.k==='cons_long'&&ev.L===3&&ev.S===2&&run('whaleAlert.k')==='cons_long','v7.16 숏 합의 → 롱 합의 전환 알림');
- const pop=run('whaleAlertView()');ok(pop.includes('고래 롱 합의')&&pop.includes('BTC 롱 3 · 숏 2')&&pop.includes('롱 쪽')&&pop.includes('바로 사지 마세요'),'v7.16 합의 팝업 가이드');
- F([-5e6,20e6,-90e6,0,60e6]);ok(run('whaleConsCheck(_f)')===null&&JSON.parse(run("Store.get('whale_cons')")).dir==='none','v7.16 합의 해제는 알림 없음');
- F([-5e6,-20e6,-90e6,0,60e6]);ev=run('whaleConsCheck(_f)');ok(ev&&ev.k==='cons_short'&&ev.S===3,'v7.16 합의 없음 → 숏 합의 알림');
- run('whaleCache.data=_f');const h=run('whaleCard()');
- ok(h.includes('BTC 롱 <b')&&h.includes('숏 합의')&&h.includes('고래 숏 합의')&&h.includes('하이퍼리퀴드 5곳'),'v7.16 카드 합의 요약·이력');
- run(`tab='home';whaleAlert=null`);run(`Store.set('whale_events',JSON.stringify([{t:2,k:'flip_long',label:'x',l:1,s:0},{t:1,k:'cons_short',label:'y',L:1,S:3,N:1,top:'a'}]))`);
- run('whaleOpenFromNotify()');ok(run('whaleAlert.k')==='cons_short','v7.16 알림 열기는 합의 알림 우선');
- run(`Store.set('whale_events','[]');Store.set('whale_cons','null');Store.set('whale_snap','{}');whaleAlert=null;whaleCache.data={};tab='home'`);}
+ ok(run(`wcolSeries({d:'2026-12-14',unixTs:'1',balAddr10Kto1Kbtc:'1940'},wcolVal)`)[0].v===1940,'v7.17 bitcoin-data 단일 객체 파싱');
+ ok(run(`wcolSeries([{d:'2026-12-11',x:'2'},{d:'2026-12-10',x:'1'},{d:'',x:'3'},{d:'2026-12-12',x:'abc'}],wcolVal)`).map(x=>x.v).join()==='1,2','v7.17 날짜순·빈값 제외');
+ ok(run(`wcolLth({d:'x',age_0d_1d:'100',age_6m_1y:'10',age_10y:'5.5'})`)===15.5&&isNaN(run(`wcolLth({d:'x'})`)),'v7.17 장기보유 = 6개월 이상 밴드 합');
+ ok(run(`wcolCm({data:[{time:'2026-12-01T00:00:00.000000000Z',FlowInExNtv:'100',FlowOutExNtv:'250'}]})`)[0].v===-150,'v7.17 거래소 순유입 = 유입−유출');
+ ok(run(`wcolSum([{d:'a',v:1},{d:'b',v:2}],[{d:'b',v:10}])`).length===1,'v7.17 날짜 맞춰 합산');
+ // 40일 가짜 시계열: 잔고 +1%, 순유출, 장기보유 +1% → 매집 우세
+ const days=n=>{const o=[];for(let i=0;i<n;i++){const d=new Date(Date.UTC(2026,10,1+i));o.push(d.toISOString().slice(0,10));}return o;};
+ const D=days(40),ser=(f)=>D.map((d,i)=>({d,v:f(i)}));
+ const st=(bal,net,lth)=>({at:Date.now(),cnt:ser(i=>2000+i),bal:ser(i=>7e6*(1+bal*i/39)),net:ser(()=>net),lth:ser(i=>14e6*(1+lth*i/39))});
+ sandbox._s=st(0.01,-3000,0.01);let g=run('wcolSignal(_s)');
+ ok(g.dir==='acc'&&g.score===3&&g.n===3,'v7.17 3개 모두 매집 → 매집 우세 '+g.score);
+ ok(g.cnt30.diff===30&&Math.abs(g.net7.sum+21000)<1e-6,'v7.17 주소 수 30일 변화·7일 순유입 합 '+g.cnt30.diff);
+ sandbox._s=st(-0.01,3000,0);g=run('wcolSignal(_s)');ok(g.dir==='dist'&&g.score===-2,'v7.17 잔고↓·순유입 → 분산 우세');
+ sandbox._s=st(0.01,3000,0);g=run('wcolSignal(_s)');ok(g.dir==='neutral'&&g.score===0,'v7.17 엇갈리면 중립');
+ sandbox._s={at:1,bal:ser(i=>7e6),net:[],lth:[]};ok(run('wcolSignal(_s)').dir==='none','v7.17 항목 2개 미만이면 판단 보류');
+ run(`Store.set('whale_col_sig','null');Store.set('whale_events','[]');whaleAlert=null`);
+ run(`Store.set('whale_col',JSON.stringify(${JSON.stringify(st(0.01,3000,0))}))`);
+ ok(run('wcolCheck()')===null&&JSON.parse(run("Store.get('whale_col_sig')")).dir==='neutral','v7.17 첫 판단은 기준값만');
+ run(`Store.set('whale_col',JSON.stringify(${JSON.stringify(st(0.01,-3000,0.01))}))`);
+ let ev=run('wcolCheck()');ok(ev&&ev.k==='col_acc'&&run('whaleAlert.k')==='col_acc','v7.17 중립 → 매집 우세 알림');
+ ok(run('wcolCheck()')===null,'v7.17 같은 방향 유지 → 알림 없음');
+ const pop=run('whaleAlertView()');ok(pop.includes('고래 매집 우세')&&pop.includes('점수 +3')&&pop.includes('바로 사지 마세요'),'v7.17 팝업 가이드');
+ run(`Store.set('whale_col',JSON.stringify(${JSON.stringify(st(0.01,3000,0))}))`);ok(run('wcolCheck()')===null,'v7.17 중립 복귀는 알림 없음');
+ run(`Store.set('whale_col',JSON.stringify(${JSON.stringify(st(-0.01,3000,-0.01))}))`);ev=run('wcolCheck()');ok(ev&&ev.k==='col_dist','v7.17 중립 → 분산 우세 알림');
+ const h=run('whaleCard()');
+ ok(h.includes('분산 우세')&&h.includes('1,000 BTC+ 주소 수')&&h.includes('2,039곳')&&h.includes('거래소 순유입')&&h.includes('장기보유 잔고')&&h.includes('보조: 개별 지갑')&&h.includes('고래 분산 우세'),'v7.17 카드 집단 지표·보조 지갑·이력');
+ run(`Store.set('whale_col','{}')`);ok(run('whaleCard()').includes('집단 지표: 앱에서 열면 표시됩니다'),'v7.17 집단 지표 없을 때 안내');
+ run(`tab='home';whaleAlert=null`);run(`Store.set('whale_events',JSON.stringify([{t:2,k:'flip_long',label:'x',l:1,s:0},{t:1,k:'col_dist',label:'y',score:-2,txt:'a'},{t:0,k:'cons_short',L:1,S:3,N:1}]))`);
+ ok(run('whaleEvents().length')===2,'v7.17 예전 합의 이력은 무시');
+ run('whaleOpenFromNotify()');ok(run('whaleAlert.k')==='col_dist','v7.17 알림 열기는 집단 지표 알림 우선');
+ run(`Store.set('whale_events','[]');Store.set('whale_col_sig','null');Store.set('whale_col','{}');Store.set('whale_snap','{}');whaleAlert=null;whaleCache.data={};tab='home'`);}
 // v7.7.1: 앱을 한동안 안 열어 ISM 달이 비면 빠진 달도 조회 (MA3 끊김 방지)
 (async()=>{
   run("portfolio.switching.ism=portfolio.switching.ism.filter(d=>d.ym<='2026-07')");

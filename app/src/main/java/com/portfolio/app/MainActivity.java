@@ -65,7 +65,7 @@ public class MainActivity extends Activity {
             webView.setBackgroundColor(Color.parseColor("#04080F"));
         }
 
-        // 🐋 고래 큰 전환: 알림 권한(Android 13+) 요청 + 앱이 닫혀 있어도 약 15분마다 확인(WorkManager)
+        // 🐋 고래 지표: 알림 권한(Android 13+) 요청 + 앱이 닫혀 있어도 약 15분마다 확인(WorkManager)
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2001);
