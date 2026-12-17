@@ -3306,8 +3306,8 @@ function wcolCheck(){
 const WHALE_BUY_G=['바로 사지 마세요. 고래 지표는 며칠~몇 주 단위로 느리게 움직이고, 지갑은 다른 거래소에서 반대로 헤지하고 있을 수 있습니다.','① 가격이 직전 저항선(예: 5만 달러)을 회복 ② 1시간봉이 60선 위에서 유지 ③ 연준·CPI 같은 큰 이벤트 통과 — 셋이 맞을 때만 소액 분할 매수.','매수 전에 손절선(직전 저점 아래)부터 정하세요.'];
 const WHALE_SELL_G=['신규 매수는 보류하세요.','보유분은 손절선을 다시 확인하고, 반등 때 비중을 줄이세요.'];
 const WHALE_EV={
-  col_acc:{t:'고래 매집 우세',bull:true,col:true,d:'큰손 잔고 증가·거래소 순유출·장기보유 증가 중 2개 이상이 겹쳤습니다.',g:WHALE_BUY_G},
-  col_dist:{t:'고래 분산 우세',bull:false,col:true,d:'큰손 잔고 감소·거래소 순유입·장기보유 감소 중 2개 이상이 겹쳤습니다.',g:WHALE_SELL_G},
+  col_acc:{t:'고래 매집 우세 · BTC 롱 의견',bull:true,col:true,d:'큰손 잔고 증가·거래소 순유출·장기보유 증가 중 2개 이상이 겹쳤습니다.',g:WHALE_BUY_G},
+  col_dist:{t:'고래 분산 우세 · BTC 숏 의견',bull:false,col:true,d:'큰손 잔고 감소·거래소 순유입·장기보유 감소 중 2개 이상이 겹쳤습니다.',g:WHALE_SELL_G},
   flip_long:{t:'숏→롱 전환',bull:true,d:'하락 베팅을 접고 상승 쪽으로 돌아섰습니다.',g:WHALE_BUY_G},
   short_cut:{t:'숏 대량 청산',bull:true,d:'하락 베팅을 크게 줄였습니다. 바닥 신호일 수 있습니다.',g:WHALE_BUY_G},
   long_add:{t:'롱 대량 확대',bull:true,d:'상승 베팅을 크게 늘렸습니다.',g:['이것만으로는 매수 근거가 되지 않습니다.','가격이 저항선을 돌파하고 유지될 때만 소액으로, 손절선을 먼저 정하고 들어가세요.']},
@@ -3388,16 +3388,27 @@ function whaleCard(){
 }
 const wcolBtc=n=>n==null||!isFinite(n)?'—':Math.abs(n)>=1e6?(n/1e6).toFixed(2)+'M':Math.round(n).toLocaleString('en-US');
 const wcolSg=(n,f)=>n==null||!isFinite(n)?'—':(n>0?'+':n<0?'−':'')+f(Math.abs(n));
+// 집단 지표 → BTC 롱/숏 의견 (기존 지갑 합의의 롱/숏 합의 자리)
+function wcolOpinion(g){
+  if(g.dir==='acc')return{t:'BTC 롱 의견 (매집 우세)',c:T.green,g:WHALE_BUY_G};
+  if(g.dir==='dist')return{t:'BTC 숏 의견 (분산 우세)',c:T.red,g:WHALE_SELL_G};
+  if(g.dir==='neutral')return{t:'BTC 관망 (신호 엇갈림)',c:T.text3,g:['큰손 흐름이 한쪽으로 모이지 않았습니다. 신규 진입은 미루고 기존 손절선만 유지하세요.']};
+  return{t:'의견 보류 (데이터 부족)',c:T.text3,g:['집단 지표 항목이 2개 미만이라 판단하지 않습니다.']};
+}
 function wcolView(){
   const s=wcolState(),g=wcolSignal(s);
   if(!s.at)return `<div style="margin-top:8px;font-size:12px;color:${T.text3}">${wcolBusy?'집단 지표 불러오는 중…':'집단 지표: 앱에서 열면 표시됩니다'}</div>`;
   const badge=g.dir==='acc'?dtBadge('매집 우세',T.green):g.dir==='dist'?dtBadge('분산 우세',T.red):g.dir==='neutral'?dtBadge('중립',T.text3):dtBadge('판단 보류',T.text3);
+  const op=wcolOpinion(g);
   const pc=n=>wcolSg(n,x=>x.toFixed(2)+'%'),c=n=>n==null?T.text3:pctC(n);
   const mark=k=>{const p=g.parts.find(x=>x.k===k);return !p||p.s==null?'':p.s>0?`<span style="color:${T.green}">▲</span>`:p.s<0?`<span style="color:${T.red}">▼</span>`:`<span style="color:${T.text3}">·</span>`;};
   const row=(l,v,sub)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px"><span style="color:${T.text2}">${l}</span><span class="mono" style="text-align:right;color:${T.text}">${v}${sub?`<div style="font-size:10px;color:${T.text3}">${sub}</div>`:''}</span></div>`;
   const net7=g.net7&&g.net7.sum,net30=g.net30&&g.net30.sum,day=[g.bal30,g.lth30,g.net7].map(x=>x&&x.d).filter(Boolean).sort().pop()||'—';
   return `<div style="margin-top:8px;padding:10px 12px;background:${T.bg2};border-radius:10px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-size:12px;font-weight:700;color:${T.text}">집단 지표 <span class="mono" style="font-weight:400;color:${T.text3}">점수 ${g.score>0?'+':''}${g.score} / ${g.n}개</span></span>${badge}</div>
+    <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:${op.c}18;border:1px solid ${op.c}55">
+      <div style="font-size:13px;font-weight:800;color:${op.c}">${op.t}</div>
+      <div style="font-size:11px;color:${T.text2};line-height:1.6;margin-top:3px">${op.g.map(x=>'· '+esc(x)).join('<br>')}</div></div>
     ${row('1,000 BTC+ 주소 수',g.cnt7?Math.round(g.cnt7.v).toLocaleString('en-US')+'곳':'—',`7일 ${wcolSg(g.cnt7&&g.cnt7.diff,x=>Math.round(x)+'')} · 30일 ${wcolSg(g.cnt30&&g.cnt30.diff,x=>Math.round(x)+'')}`)}
     ${row(`${mark('bal')} 1,000 BTC+ 잔고`,g.bal7?wcolBtc(g.bal7.v)+' BTC':'—',`7일 <span style="color:${c(g.bal7&&g.bal7.pct)}">${pc(g.bal7&&g.bal7.pct)}</span> · 30일 <span style="color:${c(g.bal30&&g.bal30.pct)}">${pc(g.bal30&&g.bal30.pct)}</span>`)}
     ${row(`${mark('net')} 거래소 순유입`,`7일 <span style="color:${c(net7==null?null:-net7)}">${wcolSg(net7,wcolBtc)}</span> BTC`,`30일 ${wcolSg(net30,wcolBtc)} BTC · − 는 유출(매집 쪽)`)}
