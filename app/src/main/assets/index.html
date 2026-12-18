@@ -3206,6 +3206,7 @@ async function whaleRefresh(force){
 }
 
 // ── 🔔 고래 알림 ──
+// v7.19: 집단 지표 롱/숏/관망 전환 알림은 앱 안(wcolCheck) + 앱이 닫혀 있을 때 WhaleWorker.checkCol(8시간마다, 같은 기준·같은 whale_col_sig).
 // v7.17: 알림은 집단 지표 방향이 '매집 우세'/'분산 우세'로 새로 바뀔 때만(앱 안, 하루 단위 데이터). 개별 지갑 큰 전환(v7.15)은 이력에만 남김.
 // 개별 지갑은 앱이 열려 있으면 1분마다(JS), 닫혀 있으면 약 15분마다(WhaleWorker.java) 확인. 직전 값(whale_snap)은 둘이 같은 저장소를 쓴다.
 // 기준을 바꾸면 WhaleWorker.java의 classify도 같이 수정
