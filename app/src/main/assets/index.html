@@ -3233,7 +3233,11 @@ const whaleStance=d=>!d?'none':d.btc>=WHALE_BTC_MIN?'long':d.btc<=-WHALE_BTC_MIN
 // 무료 한도 때문에 12시간에 1번만 받아 whale_col에 저장하고, 실패한 항목은 직전 값을 그대로 쓴다.
 const BTCD_API='https://bitcoin-data.com/v1/',CM_API='https://community-api.coinmetrics.io/v4/timeseries/asset-metrics';
 const WCOL_TTL=12*3600e3,WCOL_RETRY=30*60e3,WCOL_DAYS=60;
-const WCOL_WHALE_PCT=0.5,WCOL_NET7=10000,WCOL_LTH_PCT=0.5;   // 점수 기준: 큰손 잔고 30일 ±0.5% · 거래소 7일 순유출입 ±1만 BTC · 장기보유 30일 ±0.5%
+const WCOL_WHALE_PCT=0.5,WCOL_NET7=10000,WCOL_LTH_PCT=0.5;   // 기준: 큰손 잔고 30일 ±0.5%(참고용) · 거래소 7일 순유출입 ±1만 BTC · 장기보유 30일 ±0.5%
+// v7.18 규칙 (analysis/whale_col 백테스트, 다음 날 종가 체결·수수료 0.1%): 거래소 순유출입 + 장기보유 두 항목이 같은 방향일 때만 롱/숏, 엇갈리면 관망(청산)
+//   3년(23-12~26-12) +31% · MDD −19% · 47건 승률 57% (BTC 보유 +7% · MDD −66%) / 4년(23-01~) +46% · MDD −19% · 연도별 23~26 모두 플러스
+//   v7.17 3항목 합의(1천 BTC+ 잔고 포함)는 같은 기간 −44% → 잔고는 점수에서 빼고 참고로만 표시
+const WCOL_BT='3년 백테스트 +31% · MDD −19% (BTC 보유 +7% · MDD −66%)';
 const WCOL_LTH_BANDS=['age_6m_1y','age_1y_2y','age_2y_3y','age_3y_4y','age_4y_5y','age_5y_7y','age_7y_10y','age_10y'];
 let wcolBusy=false;
 function wcolState(){const s=whaleJson('whale_col',{});return s&&typeof s==='object'&&!Array.isArray(s)?s:{};}
@@ -3286,28 +3290,31 @@ function wcolSignal(s){
   const cnt7=wcolChg(s.cnt,7),cnt30=wcolChg(s.cnt,30),bal7=wcolChg(s.bal,7),bal30=wcolChg(s.bal,30),lth30=wcolChg(s.lth,30),net7=wcolNet(s.net,7),net30=wcolNet(s.net,30);
   const sc=(v,th)=>v==null?null:v>=th?1:v<=-th?-1:0;
   const parts=[
-    {k:'bal',l:'1천 BTC+ 잔고 30일',s:bal30?sc(bal30.pct,WCOL_WHALE_PCT):null},
+    {k:'bal',l:'1천 BTC+ 잔고 30일',ref:true,s:bal30?sc(bal30.pct,WCOL_WHALE_PCT):null},
     {k:'net',l:'거래소 순유출 7일',s:net7?sc(-net7.sum,WCOL_NET7):null},
     {k:'lth',l:'장기보유 잔고 30일',s:lth30?sc(lth30.pct,WCOL_LTH_PCT):null}];
-  const have=parts.filter(p=>p.s!=null),score=have.reduce((t,p)=>t+p.s,0);
-  return{cnt7,cnt30,bal7,bal30,lth30,net7,net30,parts,score,n:have.length,dir:have.length<2?'none':score>=2?'acc':score<=-2?'dist':'neutral'};
+  // v7.18: 거래소·장기보유 두 항목만 점수 — 둘 다 +1 매집(롱), 둘 다 −1 분산(숏), 그 외 관망. 한쪽이라도 없으면 보류
+  const core=parts.filter(p=>!p.ref),have=core.filter(p=>p.s!=null),score=have.reduce((t,p)=>t+p.s,0);
+  return{cnt7,cnt30,bal7,bal30,lth30,net7,net30,parts,score,n:have.length,dir:have.length<core.length?'none':score>=2?'acc':score<=-2?'dist':'neutral'};
 }
-const wcolSumText=g=>g.parts.map(p=>`${p.l} ${p.s==null?'—':p.s>0?'▲':p.s<0?'▼':'·'}`).join(' · ')+` (점수 ${g.score>0?'+':''}${g.score})`;
+const wcolSumText=g=>g.parts.filter(p=>!p.ref).map(p=>`${p.l} ${p.s==null?'—':p.s>0?'▲':p.s<0?'▼':'·'}`).join(' · ')+` (점수 ${g.score>0?'+':''}${g.score}/2)`;
 // 방향이 매집/분산 우세로 새로 바뀌면 이력 + 앱 알림. 첫 판단은 기준값만 저장
 function wcolCheck(){
   const g=wcolSignal();if(g.dir==='none')return null;
   const p=whaleJson('whale_col_sig',null);
   Store.set('whale_col_sig',JSON.stringify({dir:g.dir,score:g.score,t:Date.now()}));
-  if(!p||p.dir===g.dir||g.dir==='neutral')return null;
-  const ev={t:Date.now(),k:g.dir==='acc'?'col_acc':'col_dist',label:'고래 집단 지표',score:g.score,txt:wcolSumText(g)};
+  if(!p||p.dir===g.dir)return null;
+  if(g.dir==='neutral'&&p.dir!=='acc'&&p.dir!=='dist')return null;   // v7.18: 롱/숏 → 관망은 '청산' 알림
+  const ev={t:Date.now(),k:g.dir==='acc'?'col_acc':g.dir==='dist'?'col_dist':'col_flat',label:'고래 집단 지표',score:g.score,txt:wcolSumText(g),from:p.dir};
   whaleAddEvent(ev);whaleAlert=ev;whaleNotify(ev);
   return ev;
 }
 const WHALE_BUY_G=['바로 사지 마세요. 고래 지표는 며칠~몇 주 단위로 느리게 움직이고, 지갑은 다른 거래소에서 반대로 헤지하고 있을 수 있습니다.','① 가격이 직전 저항선(예: 5만 달러)을 회복 ② 1시간봉이 60선 위에서 유지 ③ 연준·CPI 같은 큰 이벤트 통과 — 셋이 맞을 때만 소액 분할 매수.','매수 전에 손절선(직전 저점 아래)부터 정하세요.'];
 const WHALE_SELL_G=['신규 매수는 보류하세요.','보유분은 손절선을 다시 확인하고, 반등 때 비중을 줄이세요.'];
 const WHALE_EV={
-  col_acc:{t:'고래 매집 우세 · BTC 롱 의견',bull:true,col:true,d:'큰손 잔고 증가·거래소 순유출·장기보유 증가 중 2개 이상이 겹쳤습니다.',g:WHALE_BUY_G},
-  col_dist:{t:'고래 분산 우세 · BTC 숏 의견',bull:false,col:true,d:'큰손 잔고 감소·거래소 순유입·장기보유 감소 중 2개 이상이 겹쳤습니다.',g:WHALE_SELL_G},
+  col_acc:{t:'고래 매집 우세 · BTC 롱 의견',bull:true,col:true,d:'거래소 7일 순유출(1만 BTC+)과 장기보유 30일 증가(0.5%+)가 함께 나왔습니다.',g:WHALE_BUY_G},
+  col_dist:{t:'고래 분산 우세 · BTC 숏 의견',bull:false,col:true,d:'거래소 7일 순유입(1만 BTC+)과 장기보유 30일 감소(0.5%+)가 함께 나왔습니다.',g:WHALE_SELL_G},
+  col_flat:{t:'고래 신호 해제 · 포지션 정리',bull:null,col:true,d:'거래소 흐름과 장기보유 방향이 더 이상 같지 않습니다. 백테스트 규칙은 이때 청산(현금)입니다.',g:['롱/숏 포지션은 정리하고 다음 신호까지 관망하세요.']},
   flip_long:{t:'숏→롱 전환',bull:true,d:'하락 베팅을 접고 상승 쪽으로 돌아섰습니다.',g:WHALE_BUY_G},
   short_cut:{t:'숏 대량 청산',bull:true,d:'하락 베팅을 크게 줄였습니다. 바닥 신호일 수 있습니다.',g:WHALE_BUY_G},
   long_add:{t:'롱 대량 확대',bull:true,d:'상승 베팅을 크게 늘렸습니다.',g:['이것만으로는 매수 근거가 되지 않습니다.','가격이 저항선을 돌파하고 유지될 때만 소액으로, 손절선을 먼저 정하고 들어가세요.']},
@@ -3340,7 +3347,7 @@ function whaleNotify(ev){
 }
 const whaleTs=t=>new Date(t+9*3600e3).toISOString().slice(5,16).replace('T',' ');
 function whaleGuideBox(ev){
-  const g=WHALE_EV[ev.k],c=g.bull?T.green:T.red;
+  const g=WHALE_EV[ev.k],c=g.bull==null?T.text2:g.bull?T.green:T.red;
   return `<div style="font-size:15px;font-weight:800;color:${c}">🐋 ${g.t}</div>
     <div style="font-size:12px;color:${T.text3};margin-top:2px">${esc(ev.label)} · ${whaleTs(ev.t)}</div>
     <div class="mono" style="font-size:12px;color:${T.text};margin-top:8px">${whaleNetText(ev)}${ev.top?`<br>최대 포지션 ${esc(ev.top)}`:''}</div>
@@ -3390,10 +3397,10 @@ const wcolBtc=n=>n==null||!isFinite(n)?'—':Math.abs(n)>=1e6?(n/1e6).toFixed(2)
 const wcolSg=(n,f)=>n==null||!isFinite(n)?'—':(n>0?'+':n<0?'−':'')+f(Math.abs(n));
 // 집단 지표 → BTC 롱/숏 의견 (기존 지갑 합의의 롱/숏 합의 자리)
 function wcolOpinion(g){
-  if(g.dir==='acc')return{t:'BTC 롱 의견 (매집 우세)',c:T.green,g:WHALE_BUY_G};
-  if(g.dir==='dist')return{t:'BTC 숏 의견 (분산 우세)',c:T.red,g:WHALE_SELL_G};
-  if(g.dir==='neutral')return{t:'BTC 관망 (신호 엇갈림)',c:T.text3,g:['큰손 흐름이 한쪽으로 모이지 않았습니다. 신규 진입은 미루고 기존 손절선만 유지하세요.']};
-  return{t:'의견 보류 (데이터 부족)',c:T.text3,g:['집단 지표 항목이 2개 미만이라 판단하지 않습니다.']};
+  if(g.dir==='acc')return{t:'BTC 롱 의견 (매집 우세)',c:T.green,g:['거래소 순유출 + 장기보유 증가가 함께 나왔습니다. 두 항목이 엇갈리면 청산합니다.'].concat(WHALE_BUY_G.slice(2))};
+  if(g.dir==='dist')return{t:'BTC 숏 의견 (분산 우세)',c:T.red,g:['거래소 순유입 + 장기보유 감소가 함께 나왔습니다. 두 항목이 엇갈리면 청산합니다.'].concat(WHALE_SELL_G)};
+  if(g.dir==='neutral')return{t:'BTC 관망 · 포지션 없음',c:T.text3,g:['거래소 흐름과 장기보유 방향이 같지 않습니다. 백테스트 규칙은 이때 현금 보유입니다.']};
+  return{t:'의견 보류 (데이터 부족)',c:T.text3,g:['거래소 흐름·장기보유 중 받지 못한 항목이 있어 판단하지 않습니다.']};
 }
 function wcolView(){
   const s=wcolState(),g=wcolSignal(s);
@@ -3405,12 +3412,13 @@ function wcolView(){
   const row=(l,v,sub)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px"><span style="color:${T.text2}">${l}</span><span class="mono" style="text-align:right;color:${T.text}">${v}${sub?`<div style="font-size:10px;color:${T.text3}">${sub}</div>`:''}</span></div>`;
   const net7=g.net7&&g.net7.sum,net30=g.net30&&g.net30.sum,day=[g.bal30,g.lth30,g.net7].map(x=>x&&x.d).filter(Boolean).sort().pop()||'—';
   return `<div style="margin-top:8px;padding:10px 12px;background:${T.bg2};border-radius:10px">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-size:12px;font-weight:700;color:${T.text}">집단 지표 <span class="mono" style="font-weight:400;color:${T.text3}">점수 ${g.score>0?'+':''}${g.score} / ${g.n}개</span></span>${badge}</div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-size:12px;font-weight:700;color:${T.text}">집단 지표 <span class="mono" style="font-weight:400;color:${T.text3}">점수 ${g.score>0?'+':''}${g.score} / 2</span></span>${badge}</div>
     <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:${op.c}18;border:1px solid ${op.c}55">
       <div style="font-size:13px;font-weight:800;color:${op.c}">${op.t}</div>
-      <div style="font-size:11px;color:${T.text2};line-height:1.6;margin-top:3px">${op.g.map(x=>'· '+esc(x)).join('<br>')}</div></div>
+      <div style="font-size:11px;color:${T.text2};line-height:1.6;margin-top:3px">${op.g.map(x=>'· '+esc(x)).join('<br>')}</div>
+      <div style="font-size:10px;color:${T.text3};margin-top:4px">규칙: 거래소 7일 순유출입 ±1만 BTC와 장기보유 30일 ±0.5%가 같은 방향일 때만 · ${WCOL_BT}</div></div>
     ${row('1,000 BTC+ 주소 수',g.cnt7?Math.round(g.cnt7.v).toLocaleString('en-US')+'곳':'—',`7일 ${wcolSg(g.cnt7&&g.cnt7.diff,x=>Math.round(x)+'')} · 30일 ${wcolSg(g.cnt30&&g.cnt30.diff,x=>Math.round(x)+'')}`)}
-    ${row(`${mark('bal')} 1,000 BTC+ 잔고`,g.bal7?wcolBtc(g.bal7.v)+' BTC':'—',`7일 <span style="color:${c(g.bal7&&g.bal7.pct)}">${pc(g.bal7&&g.bal7.pct)}</span> · 30일 <span style="color:${c(g.bal30&&g.bal30.pct)}">${pc(g.bal30&&g.bal30.pct)}</span>`)}
+    ${row(`1,000 BTC+ 잔고 <span style="font-size:10px;color:${T.text3}">(참고)</span>`,g.bal7?wcolBtc(g.bal7.v)+' BTC':'—',`7일 <span style="color:${c(g.bal7&&g.bal7.pct)}">${pc(g.bal7&&g.bal7.pct)}</span> · 30일 <span style="color:${c(g.bal30&&g.bal30.pct)}">${pc(g.bal30&&g.bal30.pct)}</span>`)}
     ${row(`${mark('net')} 거래소 순유입`,`7일 <span style="color:${c(net7==null?null:-net7)}">${wcolSg(net7,wcolBtc)}</span> BTC`,`30일 ${wcolSg(net30,wcolBtc)} BTC · − 는 유출(매집 쪽)`)}
     ${row(`${mark('lth')} 장기보유 잔고(추정)`,g.lth30?wcolBtc(g.lth30.v)+' BTC':'—',`30일 <span style="color:${c(g.lth30&&g.lth30.pct)}">${pc(g.lth30&&g.lth30.pct)}</span> · 6개월+ 보유`)}
     <div style="font-size:10px;color:${s.err?T.amber:T.text3};margin-top:4px">기준일 ${day} · 받은 시각 ${whaleTs(s.at)}${s.err?' · ⚠ '+esc(s.err):''}${wcolBusy?' · <span class="spin">↻</span>':''}</div></div>`;
@@ -3419,7 +3427,7 @@ function wcolView(){
 function whaleEventsView(){
   const ev=whaleEvents();if(!ev.length)return'';
   const main=ev.find(e=>WHALE_EV[e.k].col)||ev[0],rest=ev.filter(e=>e!==main).slice(0,5);
-  const line=e=>{const g=WHALE_EV[e.k];return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;padding:3px 0"><span style="color:${g.bull?T.green:T.red};font-weight:700">${g.t}</span><span class="mono" style="color:${T.text3};text-align:right">${whaleTs(e.t)} · ${esc(g.col?`점수 ${e.score>0?'+':''}${e.score}`:e.label)}</span></div>`;};
+  const line=e=>{const g=WHALE_EV[e.k];return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;padding:3px 0"><span style="color:${g.bull==null?T.text2:g.bull?T.green:T.red};font-weight:700">${g.t}</span><span class="mono" style="color:${T.text3};text-align:right">${whaleTs(e.t)} · ${esc(g.col?`점수 ${e.score>0?'+':''}${e.score}`:e.label)}</span></div>`;};
   return `<div style="margin-top:10px;padding:10px 12px;background:${T.bg2};border-radius:10px">
     <div style="font-size:11px;font-weight:700;color:${T.text3};margin-bottom:6px">🔔 최근 알림·전환</div>
     ${whaleGuideBox(main)}
