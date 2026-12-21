@@ -95,6 +95,14 @@ public class MainActivity extends Activity {
             public void setBars(String status, String nav, boolean light) {
                 applyBars(status, nav, light);
             }
+            @JavascriptInterface
+            public String appVersion() {
+                try {
+                    return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                } catch (Exception e) {
+                    return "";
+                }
+            }
         }, "UiBridge");
 
         // 스토리지 브릿지
