@@ -2314,9 +2314,8 @@ function switchingScreen(){
           <tr style="border-top:1px solid ${T.border}"><td style="padding:4px 0">10년물 3개월 전보다 ↑</td><td style="color:${T.green};white-space:nowrap;padding:0 6px">가치주</td><td class="mono" style="text-align:right;white-space:nowrap;font-size:11px">해외 가치 65 : 성장 35</td></tr>
           <tr style="border-top:1px solid ${T.border}"><td style="padding:4px 0">10년물 3개월 전보다 ↓</td><td style="color:${T.blue};white-space:nowrap;padding:0 6px">성장주</td><td class="mono" style="text-align:right;white-space:nowrap;font-size:11px">해외 가치 30 : 성장 70</td></tr>
         </table>
-        엇갈리거나 추세가 없으면 직전 비중 유지 · 해외는 대형주 100%<br>
-        <span style="color:${T.text3};font-size:11px">근거(analysis/sector_switch): 소매판매+ISM 동시 조건이 한국 1990~ 4칸 고정보다 연 +3.0%p(10년마다 모두 우위) · 10년물 신호는 미국 1954~에서 유효 · 세 지표를 하나로 합치면 성과가 나빠짐</span><br>
-        <span style="color:${T.text3};font-size:11px">소매판매: 전전월치 발표 (6월→4월) · ISM: 전월치 발표 (6월→5월)</span>
+        엇갈리거나 추세가 없으면 직전 비중 유지 · 해외는 대형주 100%
+        <div style="color:${T.text3};font-size:11px">근거(analysis/sector_switch): 소매판매+ISM 동시 조건이 한국 1990~ 4칸 고정보다 연 +3.0%p(10년마다 모두 우위) · 10년물 신호는 미국 1954~에서 유효 · 세 지표를 하나로 합치면 성과가 나빠짐<br>소매판매: 전전월치 발표 (6월→4월) · ISM: 전월치 발표 (6월→5월)</div>
       </div>
     </div>
     ${renderInd('retail','🛍 미국 소매판매 증가율 (YoY) → 경기','%','3개월 연속 ↑/↓ · ISM과 같은 방향이면 수출/내수 전환','raw')}
@@ -4898,6 +4897,47 @@ document.addEventListener('touchend',e=>{
 
 // ── 메인 렌더 ──
 const TABS=[{id:'home',ic:'◎',l:'홈'},{id:'holdings',ic:'≡',l:'종목'},{id:'switching',ic:'⇄',l:'스위칭'},{id:'rebal',ic:'⊖',l:'리밸런싱'},{id:'analysis',ic:'↗',l:'분석'},{id:'daytrade',ic:'⚡',l:'단타'},{id:'settings',ic:'◈',l:'설정'}];
+
+// ── 긴 설명 접기(v7.20): 보조색(text2·text3)·작은 글씨 설명이 3줄을 넘으면 ⓘ 버튼으로 접는다. 화면 표시만 바꾸고 계산·기능은 그대로
+const infoOpen=new Set();
+let infoBusy=false;
+function infoKey(t){let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;return 'i'+(h>>>0).toString(36);}
+function infoToggle(k){if(infoOpen.has(k))infoOpen.delete(k);else infoOpen.add(k);
+  document.querySelectorAll('[data-info="'+k+'"]').forEach(el=>{const open=infoOpen.has(k);el.style.display=open?'':'none';const b=el.previousElementSibling;if(b&&b.dataset.infoBtn===k)b.innerHTML=open?'ⓘ 설명 접기':'ⓘ 설명 보기';});}
+function collapseLongInfo(root){
+  if(infoBusy||!root||!root.querySelectorAll||typeof getComputedStyle!=='function')return;
+  infoBusy=true;
+  try{
+    const sel='[style*="color:'+T.text3+'"],[style*="color:'+T.text2+'"]';
+    root.querySelectorAll(sel).forEach(el=>{
+      if(el.dataset.info||el.closest('[data-info]')||el.closest('button,table,.sheet-handle'))return;
+      if(el.querySelector('button,input,select,textarea,table,svg,canvas,[onclick]')||el.closest('[onclick]'))return;
+      // 보조색 2(text2)는 글만 있는 문단일 때만(표·상자 섞인 카드 본문은 그대로)
+      if(el.getAttribute('style').indexOf('color:'+T.text2)>=0&&[...el.children].some(c=>c.tagName!=='BR'&&getComputedStyle(c).display!=='inline'))return;
+      const cs=getComputedStyle(el);
+      if(cs.display==='inline'||cs.display==='none'||parseFloat(cs.fontSize)>12.5)return;
+      const lh=parseFloat(cs.lineHeight)||parseFloat(cs.fontSize)*1.45;
+      let th=el.getBoundingClientRect().height;   // 글자 영역 높이(차트 자리표시처럼 고정 높이 상자는 제외)
+      try{const rg=document.createRange();rg.selectNodeContents(el);th=rg.getBoundingClientRect().height;}catch(_){}
+      if(th<=lh*3.3)return;   // 3줄 이하는 그대로
+      const k=infoKey((el.textContent||'').trim().slice(0,80));
+      el.dataset.info=k;
+      const b=document.createElement('button');
+      b.className='tap';b.dataset.infoBtn=k;
+      b.setAttribute('onclick',"infoToggle('"+k+"')");
+      b.style.cssText='display:inline-block;margin:4px 0;padding:3px 10px;border-radius:12px;background:'+T.bg3+';border:1px solid '+T.border+';color:'+T.text2+';font-size:11px';
+      const open=infoOpen.has(k);
+      b.innerHTML=open?'ⓘ 설명 접기':'ⓘ 설명 보기';
+      if(!open)el.style.display='none';
+      el.parentNode.insertBefore(b,el);
+    });
+  }catch(e){}
+  infoBusy=false;
+}
+if(typeof MutationObserver==='function'){
+  const mo=new MutationObserver(()=>{if(!infoBusy){collapseLongInfo(document.getElementById('app'));collapseLongInfo(document.getElementById('modal-root'));}});
+  ['app','modal-root'].forEach(id=>{const el=document.getElementById(id);if(el)mo.observe(el,{childList:true,subtree:true});});
+}
 
 function render(){
   const ae=document.activeElement,keep=ae&&ae.id&&/^(INPUT|TEXTAREA)$/.test(ae.tagName||'')?{id:ae.id,v:ae.value,s:ae.selectionStart,e:ae.selectionEnd,top:ae.scrollTop}:null;
